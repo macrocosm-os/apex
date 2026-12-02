@@ -54,7 +54,7 @@ else:
 SCORE_THRESHOLD = float(os.getenv("SCORE_THRESHOLD", "0.01"))
 
 # Competition settings
-DEFAULT_BASE_BURN_RATE = 0.9
+DEFAULT_BASE_BURN_RATE = 0.0
 
 # Submission fee settings
 SUBMISSION_FEE_PRICE_BUFFER = Decimal("1.4")  # 40% buffer against TAO price fluctuation
