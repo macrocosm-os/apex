@@ -471,3 +471,62 @@ competitions:
     mitigation: per-block price jitter and a fragment layer so the planted cover is not optimal
   notes: '17.2/19.4/14.4% headroom. shadow-600 is the soft spot: roughly half is budget, dropping to 8.9%
     at 3x, still above the bar. The other two are essentially pure structure.'
+- id: squares_in_squares
+  title: Squares in squares packing
+  archetype: record-chase
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Erich Friedman's packing problem; listed on openchallengelist.com
+    url: https://erich-friedman.github.io/packing/
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: overlapping squares score a smaller enclosing square
+    mitigation: separating-axis penetration test at epsilon 1e-9, six orders above the 4e-16 contact noise
+      and eight below any gain it could buy
+  notes: '9.8/7.3/5.9% headroom, immune to the budget probe by construction: the baseline is the provably
+    optimal axis-aligned packing (a theorem, not a search) and the reference is closed-form. All headroom
+    comes from rotation. The cleanest answer to the compute-auction failure mode in the set.'
+- id: circle_packing
+  title: Circle packing in a circle
+  archetype: record-chase
+  status: built
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Graham & Lubachevsky circle packing
+    url: http://www.packomania.com/
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: overlapping circles score a smaller enclosing radius
+    mitigation: exact centre-distance test at epsilon 1e-9
+  notes: REVIEW BEFORE DEPLOY. 5.75-5.87% headroom, above the bar but the narrowest in the set, and the
+    reference solver already lands within 0.001-0.008 of published records that have stood for years.
+    Miners get ~6% and then saturate permanently. The agent scanned n=10..33 and found no wider gap; the
+    hexagonal baseline is simply strong, and was not weakened to manufacture room.
+- id: keller_graph
+  title: Keller graph maximum clique
+  archetype: record-chase
+  status: audited
+  eval_cost: cpu-heavy
+  tracks: 2
+  source:
+    name: Keller conjecture clique problem; listed as Keller Zero on openchallengelist.com
+    url: https://openchallengelist.com
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: claimed vertex set is not actually a clique
+    mitigation: verify re-derives Keller adjacency pairwise from coordinates rather than trusting the
+      shipped bitset
+  - risk: a track whose published clique number is reachable by randomised greedy at 3x budget has no
+      research in it
+    mitigation: d5-s4 built and dropped on exactly that evidence; the two shipped tracks have ceilings
+      well above what budget alone reaches
+  notes: 'Two tracks after d5-s4 was dropped. 7.8% and 8.3% measured, and the ceilings are real: G(6,4)
+    has a known clique number of 60 against a baseline of 51, G(5,6) has no published ceiling with an
+    unconstrained search reaching 28 against a baseline of 24. The shipped reference solvers understate
+    the available room rather than overstating it.'

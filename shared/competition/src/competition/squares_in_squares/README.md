@@ -125,6 +125,14 @@ so beating the reference means beating the published record. On `n17` the record
 4.675) sits *below* the construction, so there is known room above any constructive
 answer and the work is search.
 
+## How much of the gap is just compute
+
+None of it. The baseline here is a closed-form construction with no search budget to
+scale: the `ceil(sqrt(n))` grid is the *optimal* axis-aligned packing, which is a
+theorem, not a time limit. The reference solver is also a construction. The margin
+between them is geometry, so there is no amount of extra CPU that moves the number a
+submission has to beat, and nobody wins this board by running the same thing longer.
+
 ## What a submission cannot do
 
 * It cannot declare its own container — the container is derived from your layout.

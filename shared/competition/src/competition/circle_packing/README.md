@@ -95,6 +95,18 @@ does not. `n21` is the hard tier: good arrangements contain a **rattler**, a cir
 touches nothing and is free to move, and a local search that drives every circle into
 contact will not find them.
 
+## How much of the gap is just compute
+
+Measured. The baseline's only tunable is how finely it scans lattice offsets; tripling
+that scan, from 7 offsets per axis to 21, changes the result on **no track** — 4.6056,
+5.4389 and 5.5826 either way. The baseline is a lattice, and no amount of extra time
+makes a lattice irregular. What a submission wins here is the boundary effect, and that
+is structural.
+
+What is *not* structural is the ceiling: see the table above. The reference solver
+already lands within about a thousandth of the published best known radii, so the room
+above it is real but very thin.
+
 ## What a submission cannot do
 
 * It cannot declare its own container — the enclosing circle is computed from your
