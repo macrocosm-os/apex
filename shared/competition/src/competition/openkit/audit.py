@@ -396,15 +396,39 @@ def audit(
     absent.
     """
     primary = challenge.tracks[0]
+
+    # Verifier behaviour is track-independent: the same `verify` serves every track, so
+    # testing it against hostile input once is enough.
     checks = [
-        _check_determinism(challenge, primary, seed_base),
-        _check_baseline_feasible(challenge, primary, seed_base),
         _check_not_trivially_beatable(challenge, primary, seed_base),
         _check_verifier_rejects_garbage(challenge, primary, seed_base),
-        _check_time_budget(challenge, primary, seed_base, time_limit_seconds),
-        _check_headroom(challenge, primary, seed_base, stronger_solver, min_headroom, time_limit_seconds),
         _check_tracks_differentiated(challenge, seed_base),
     ]
+
+    # Calibration is NOT track-independent, and auditing only the first track was a real
+    # hole: every track is its own Apex competition with its own leaderboard and its own
+    # emissions, so a track that was never audited is a competition that was never
+    # audited. One competition shipped a reference solver 15x over budget on a
+    # non-primary track precisely because the battery never visited it.
+    for track in challenge.tracks:
+        suffix = "" if len(challenge.tracks) == 1 else f" [{track.name}]"
+        for check in (
+            _check_determinism(challenge, track, seed_base),
+            _check_baseline_feasible(challenge, track, seed_base),
+            _check_time_budget(challenge, track, seed_base, time_limit_seconds),
+            _check_headroom(
+                challenge, track, seed_base, stronger_solver, min_headroom, time_limit_seconds
+            ),
+        ):
+            checks.append(
+                Check(
+                    name=f"{check.name}{suffix}",
+                    passed=check.passed,
+                    detail=check.detail,
+                    blocking=check.blocking,
+                    evidence=check.evidence,
+                )
+            )
     blocking_failures = [c for c in checks if c.blocking and not c.passed]
     warnings = [f"{c.name}: {c.detail}" for c in checks if not c.blocking and not c.passed]
     return AuditReport(

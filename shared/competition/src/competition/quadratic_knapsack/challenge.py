@@ -60,9 +60,14 @@ class QuadraticKnapsack(Challenge):
                 description="500 items at half density, where greedy starts to hurt.",
             ),
             Track(
-                name="n1000-d75",
-                params={"n": 1000, "density": 0.75, "capacity_ratio": 0.4},
-                description="1000 items, dense interactions, tight budget. The hard tier.",
+                name="n1000-d10",
+                params={"n": 1000, "density": 0.10, "capacity_ratio": 0.3},
+                description=(
+                    "1000 items, sparse interactions, tight budget. The hard tier: with "
+                    "few pairs interacting, value concentrates in clusters of items that "
+                    "pay off together, and a density heuristic that averages interactions "
+                    "cannot see them."
+                ),
             ),
         ]
 

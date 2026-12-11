@@ -83,11 +83,12 @@ class MaximumSatisfiability(Challenge):
                 ),
             ),
             Track(
-                name="sparse-n1200-r3.00",
-                params={"num_vars": 1200, "ratio": 3.00},
+                name="large-n1200-r4.10",
+                params={"num_vars": 1200, "ratio": 4.10},
                 description=(
-                    "1200 variables, under-constrained at ratio 3.00. Large but "
-                    "comfortably satisfiable: the warm-up tier, where propagation pays."
+                    "1200 variables at ratio 4.10, just below the transition. Twice "
+                    "the variables of the critical track and still satisfiable, so the "
+                    "difficulty is scale rather than constraint tightness."
                 ),
             ),
             Track(

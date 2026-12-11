@@ -557,13 +557,20 @@ def _route_feasible(
 
 
 def stronger_solver(instance: CVRPTWInstance) -> list[list[int]]:
-    """Insertion construction followed by feasibility-preserving local search.
+    """Insertion construction followed by a *bounded* feasibility-preserving local search.
 
     Not shipped to miners. It is the competition's own evidence that the baseline has
-    room above it: relocate moves a single customer to the cheapest feasible position
-    anywhere in the plan, or-opt moves short chains, and 2-opt reverses an intra-route
-    segment. Each candidate move is accepted only if the resulting route is still
-    capacity- and clock-feasible, so the plan never leaves the feasible region.
+    room above it: relocate moves one customer to a cheaper position anywhere in the
+    plan, or-opt moves a pair, and 2-opt reverses an intra-route segment. Every move is
+    screened by its distance delta first and only then checked for capacity and
+    clock feasibility, so the plan never leaves the feasible region.
+
+    Every loop here is explicitly bounded. The audit runs this over five instances, and
+    an unbounded improvement search is the standard way an audit run stops looking like
+    a check and starts looking like a hang: an earlier version re-measured whole routes
+    inside a quadruple loop and took minutes on the smallest track. The deltas below are
+    O(1) and the passes are capped, which costs a little solution quality and buys a
+    reference solver that finishes in about a second.
     """
     dist = instance.distance.tolist()
     ready = instance.ready.tolist()
@@ -577,84 +584,113 @@ def stronger_solver(instance: CVRPTWInstance) -> list[list[int]]:
         return _route_feasible(route, dist, ready, due, service, demand, capacity, horizon)
 
     routes = [list(r) for r in _sequential_insertion(instance)]
+    loads = [sum(demand[c] for c in r) for r in routes]
 
-    for _ in range(14):
+    def removal_gain(route: list[int], pos: int, length: int) -> float:
+        """Distance saved by lifting `length` customers out of `route` at `pos`."""
+        prev = route[pos - 1] if pos > 0 else 0
+        nxt = route[pos + length] if pos + length < len(route) else 0
+        inner = sum(dist[route[i]][route[i + 1]] for i in range(pos, pos + length - 1))
+        return dist[prev][route[pos]] + inner + dist[route[pos + length - 1]][nxt] - dist[prev][nxt]
+
+    def insertion_cost(route: list[int], at: int, chain: list[int]) -> float:
+        """Extra distance from splicing `chain` into `route` at `at`."""
+        prev = route[at - 1] if at > 0 else 0
+        nxt = route[at] if at < len(route) else 0
+        inner = sum(dist[chain[i]][chain[i + 1]] for i in range(len(chain) - 1))
+        return dist[prev][chain[0]] + inner + dist[chain[-1]][nxt] - dist[prev][nxt]
+
+    # Bounded: four passes is where the curve flattens on these track sizes, and it keeps
+    # the whole solver inside a couple of seconds on the largest track.
+    for _ in range(4):
         improved = False
 
-        # --- relocate / or-opt: move a chain of 1..3 customers somewhere cheaper -----
-        for chain_len in (1, 2, 3):
+        # --- relocate / or-opt: move a chain of one or two customers somewhere cheaper
+        for chain_len in (1, 2):
             for src_idx in range(len(routes)):
-                src = routes[src_idx]
                 pos = 0
-                while pos + chain_len <= len(src):
+                while pos + chain_len <= len(routes[src_idx]):
+                    src = routes[src_idx]
                     chain = src[pos : pos + chain_len]
+                    chain_demand = sum(demand[c] for c in chain)
+                    gain = removal_gain(src, pos, chain_len)
                     remainder = src[:pos] + src[pos + chain_len :]
                     if not feasible(remainder):
                         pos += 1
                         continue
-                    removed_gain = _route_distance(src, dist) - (
-                        _route_distance(remainder, dist) if remainder else 0.0
-                    )
 
-                    best_delta = -1e-9
-                    best_target = -1
-                    best_insert = -1
-                    best_reversed = False
+                    best_delta = 1e-9
+                    best_target = best_insert = -1
+                    best_piece: list[int] = chain
                     for dst_idx in range(len(routes)):
-                        dst = remainder if dst_idx == src_idx else routes[dst_idx]
-                        if dst_idx == src_idx and not remainder:
+                        same = dst_idx == src_idx
+                        dst = remainder if same else routes[dst_idx]
+                        if not same and loads[dst_idx] + chain_demand > capacity:
                             continue
-                        base_cost = _route_distance(dst, dist) if dst else 0.0
-                        for insert_at in range(len(dst) + 1):
-                            for flipped in ((False,) if chain_len == 1 else (False, True)):
-                                piece = chain[::-1] if flipped else chain
-                                candidate = dst[:insert_at] + piece + dst[insert_at:]
-                                added = _route_distance(candidate, dist) - base_cost
-                                delta = removed_gain - added
-                                if delta > best_delta and feasible(candidate):
+                        for at in range(len(dst) + 1):
+                            for piece in ((chain,) if chain_len == 1 else (chain, chain[::-1])):
+                                delta = gain - insertion_cost(dst, at, piece)
+                                if delta <= best_delta:
+                                    continue
+                                candidate = dst[:at] + list(piece) + dst[at:]
+                                if feasible(candidate):
                                     best_delta = delta
-                                    best_target = dst_idx
-                                    best_insert = insert_at
-                                    best_reversed = flipped
+                                    best_target, best_insert = dst_idx, at
+                                    best_piece = list(piece)
 
-                    if best_target >= 0:
-                        piece = chain[::-1] if best_reversed else chain
-                        if best_target == src_idx:
-                            routes[src_idx] = (
-                                remainder[:best_insert] + piece + remainder[best_insert:]
-                            )
-                        else:
-                            routes[src_idx] = remainder
-                            dst = routes[best_target]
-                            routes[best_target] = dst[:best_insert] + piece + dst[best_insert:]
-                        improved = True
-                        src = routes[src_idx]
-                        pos = 0
+                    if best_target < 0:
+                        pos += 1
                         continue
-                    pos += 1
 
-        routes = [r for r in routes if r]
+                    if best_target == src_idx:
+                        routes[src_idx] = (
+                            remainder[:best_insert] + best_piece + remainder[best_insert:]
+                        )
+                    else:
+                        routes[src_idx] = remainder
+                        loads[src_idx] -= chain_demand
+                        dst = routes[best_target]
+                        routes[best_target] = dst[:best_insert] + best_piece + dst[best_insert:]
+                        loads[best_target] += chain_demand
+                    improved = True
+                    pos = 0
 
-        # --- 2-opt: reverse an intra-route segment -----------------------------------
-        for idx, route in enumerate(routes):
+        # Drop emptied vehicles, keeping loads aligned with routes.
+        kept = [i for i, r in enumerate(routes) if r]
+        routes = [routes[i] for i in kept]
+        loads = [loads[i] for i in kept]
+
+        # --- 2-opt: reverse an intra-route segment, screened by its O(1) delta --------
+        for idx in range(len(routes)):
+            route = routes[idx]
             size = len(route)
             if size < 4:
                 continue
-            current = _route_distance(route, dist)
-            changed = True
-            guard = 0
-            while changed and guard < 6:
+            for _sweep in range(3):
                 changed = False
-                guard += 1
                 for i in range(size - 1):
+                    before = route[i - 1] if i > 0 else 0
                     for j in range(i + 2, size):
+                        after = route[j + 1] if j + 1 < size else 0
+                        delta = (
+                            dist[before][route[j]]
+                            + dist[route[i]][after]
+                            - dist[before][route[i]]
+                            - dist[route[j]][after]
+                        )
+                        if delta >= -1e-9:
+                            continue
                         candidate = route[:i] + route[i : j + 1][::-1] + route[j + 1 :]
-                        value = _route_distance(candidate, dist)
-                        if value < current - 1e-9 and feasible(candidate):
+                        if feasible(candidate):
                             route = candidate
-                            current = value
                             changed = True
                             improved = True
+                            break
+                    else:
+                        continue
+                    break
+                if not changed:
+                    break
             routes[idx] = route
 
         if not improved:

@@ -38,6 +38,10 @@ from scipy.linalg import qr
 from ..openkit import Challenge, Track, Verdict
 from ..openkit.rng import derive, generator
 
+#: Hard ceiling on the swap trials `stronger_solver` may spend on one instance.
+#: The audit scores it over five instances, so an unbudgeted search reads as a hang.
+MAX_SWAP_EVALUATIONS = 1200
+
 
 @dataclass(frozen=True)
 class CURInstance:
@@ -268,6 +272,14 @@ def stronger_solver(instance: CURInstance) -> dict:
     weakness of top-k leverage scores; the swap pass then buys back the interaction
     between the two axes, which neither rule sees on its own. It exists so `audit` can
     show the baseline has room above it.
+
+    The swap pass is budgeted explicitly. Each trial costs a pair of QRs over the whole
+    matrix, so an unbudgeted sweep is quadratic in `k` times the pool size and the hard
+    track alone ran for half a minute per instance — multiplied by the five instances
+    the audit's headroom check scores, that is the difference between an audit that
+    returns and one that looks hung. `MAX_SWAP_EVALUATIONS` caps the trials; the pivot
+    order already ranks the candidates, so the budget is spent on the ones that matter
+    and truncating the tail costs very little quality.
     """
     challenge = CURDecomposition()
     matrix = instance.matrix
@@ -278,7 +290,11 @@ def stronger_solver(instance: CURInstance) -> dict:
     cols = [int(i) for i in col_pivots[:k]]
     rows = [int(i) for i in row_pivots[:k]]
 
+    evaluations = 0
+
     def value(c: list[int], r: list[int]) -> float:
+        nonlocal evaluations
+        evaluations += 1
         return challenge.score(
             instance,
             {"columns": np.array(sorted(c), dtype=np.int64), "rows": np.array(sorted(r), dtype=np.int64)},
@@ -287,15 +303,19 @@ def stronger_solver(instance: CURInstance) -> dict:
     best = value(cols, rows)
 
     # Candidate pool kept to the next few pivots: a full sweep over every column is
-    # quadratic in n and buys little, since the pivot order already ranks them.
-    col_pool = [int(i) for i in col_pivots[k : min(len(col_pivots), k + 3 * k)]]
-    row_pool = [int(i) for i in row_pivots[k : min(len(row_pivots), k + 3 * k)]]
+    # quadratic in n and buys little, since the pivot order already ranks them. The
+    # pool shrinks as k grows so the per-pass cost stays roughly flat across tracks.
+    pool_depth = max(1, min(3 * k, MAX_SWAP_EVALUATIONS // max(1, 4 * k)))
+    col_pool = [int(i) for i in col_pivots[k : min(len(col_pivots), k + pool_depth)]]
+    row_pool = [int(i) for i in row_pivots[k : min(len(row_pivots), k + pool_depth)]]
 
     for _ in range(2):
         improved = False
         for position in range(k):
+            if evaluations >= MAX_SWAP_EVALUATIONS:
+                break
             for candidate in col_pool:
-                if candidate in cols:
+                if candidate in cols or evaluations >= MAX_SWAP_EVALUATIONS:
                     continue
                 trial = list(cols)
                 trial[position] = candidate
@@ -304,8 +324,10 @@ def stronger_solver(instance: CURInstance) -> dict:
                     best, cols = score, trial
                     improved = True
         for position in range(k):
+            if evaluations >= MAX_SWAP_EVALUATIONS:
+                break
             for candidate in row_pool:
-                if candidate in rows:
+                if candidate in rows or evaluations >= MAX_SWAP_EVALUATIONS:
                     continue
                 trial = list(rows)
                 trial[position] = candidate
@@ -313,7 +335,7 @@ def stronger_solver(instance: CURInstance) -> dict:
                 if score < best - 1e-12:
                     best, rows = score, trial
                     improved = True
-        if not improved:
+        if not improved or evaluations >= MAX_SWAP_EVALUATIONS:
             break
 
     return {

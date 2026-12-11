@@ -74,7 +74,7 @@ The xor is `0x00004C40_11223344`, whose bit length is 47, so the two agree on
 average is your instance score. If your eight counts were
 `17, 22, 19, 25, 20, 18, 23, 21`, you score `20.625`.
 
-The shipped baseline, spending 2^23 hashes, averages about 23–24 bits on this track.
+The shipped baseline, spending 2^23 hashes, averages about 22–24 bits on this track (23.1 on nonce 0 of seed 7).
 Mean quality on the dashboard is `(yours - baseline) / baseline`, so roughly one extra
 matching bit per target is a 4% improvement — comfortably clear of Apex's 1% threshold.
 
