@@ -76,42 +76,46 @@ class MaxCut(Challenge):
             Track(
                 name="er-sparse-unit",
                 params={
-                    "n": 800,
+                    "n": 300,
                     "model": "erdos_renyi",
-                    "avg_degree": 4.0,
+                    "avg_degree": 3.0,
                     "weight_max": 1,
                 },
                 description=(
-                    "800 vertices, Erdos-Renyi at average degree 4, unit weights. Sparse "
-                    "and unweighted: the margin above a random cut is wide, so the "
-                    "leaderboard measures search quality rather than luck."
+                    "300 vertices, Erdos-Renyi at average degree 3, unit weights. Sparse "
+                    "and unweighted: the margin above a random cut is wide and there are "
+                    "many near-ties, so the leaderboard measures search quality rather "
+                    "than luck. The warm-up tier."
                 ),
             ),
             Track(
-                name="ba-scalefree-weighted",
+                name="planted-blocks-weighted",
                 params={
-                    "n": 1500,
-                    "model": "barabasi_albert",
-                    "attachment": 3,
+                    "n": 400,
+                    "model": "planted_blocks",
+                    "groups": 5,
+                    "p_in": 0.010,
+                    "p_out": 0.020,
                     "weight_max": 10,
                 },
                 description=(
-                    "1500 vertices grown by preferential attachment (m=3) with weights "
-                    "1-10. Hubs make the greedy ordering matter and the weights break the "
-                    "ties that unit weights leave open."
+                    "400 vertices in five latent blocks, wired twice as densely between "
+                    "blocks as within them, weights 1-10. There is a good cut hiding in "
+                    "the block structure, but five blocks do not fold into two sides "
+                    "cleanly, so finding it is not the same job as the random tracks."
                 ),
             ),
             Track(
                 name="er-dense-weighted",
                 params={
-                    "n": 600,
+                    "n": 250,
                     "model": "erdos_renyi",
-                    "avg_degree": 20.0,
+                    "avg_degree": 10.0,
                     "weight_max": 20,
                 },
                 description=(
-                    "600 vertices at average degree 20 with weights 1-20. Dense: every "
-                    "method lands just above half the total weight and the contest is "
+                    "250 vertices at average degree 10 with weights 1-20. Dense: every "
+                    "method lands much closer to half the total weight and the contest is "
                     "over a narrow margin. The hard tier, and the one where a percent is "
                     "worth most."
                 ),
@@ -130,6 +134,14 @@ class MaxCut(Challenge):
             edges = _erdos_renyi_edges(n, float(track.params["avg_degree"]), e_rng)
         elif model == "barabasi_albert":
             edges = _barabasi_albert_edges(n, int(track.params["attachment"]), e_rng)
+        elif model == "planted_blocks":
+            edges = _planted_block_edges(
+                n,
+                int(track.params["groups"]),
+                float(track.params["p_in"]),
+                float(track.params["p_out"]),
+                e_rng,
+            )
         else:  # pragma: no cover - guarded by the track table above
             raise ValueError(f"unknown model {model!r}")
 
@@ -287,6 +299,37 @@ def _barabasi_albert_edges(n: int, attachment: int, rng: np.random.Generator) ->
     return array.reshape(-1, 2)
 
 
+def _planted_block_edges(
+    n: int, groups: int, p_in: float, p_out: float, rng: np.random.Generator
+) -> np.ndarray:
+    """A planted multi-block graph: edges are likelier *between* blocks than within them.
+
+    The third instance family, and deliberately not a third size of a random graph.
+    Erdos-Renyi and preferential attachment are both unstructured in the sense that
+    matters here: there is no good cut hiding in them, only a search problem. A planted
+    block model does hide one — the blocks want to be separated — but with five blocks
+    and two sides the structure cannot be read off directly, so a solver has to decide
+    which blocks share a side. That is a different skill from the random tracks, which is
+    the point of having three leaderboards rather than three sizes.
+
+    Blocks are assigned round-robin by vertex index, so the planted partition is not a
+    secret a solver can recover from the labelling: it is `i % groups` on every instance,
+    and the work is in which blocks pair up, not in finding them.
+    """
+    if groups < 2:
+        raise ValueError(f"planted_blocks needs at least 2 groups, got {groups}")
+    block = np.arange(n, dtype=np.int64) % groups
+    left, right = np.triu_indices(n, k=1)
+    same_block = block[left] == block[right]
+    threshold = np.where(same_block, p_in, p_out)
+    keep = rng.random(left.size) < threshold
+    edges = np.stack([left[keep], right[keep]], axis=1).astype(np.int64)
+    if edges.shape[0] == 0:  # pragma: no cover - impossible at the shipped densities
+        edges = np.array([[0, 1]], dtype=np.int64)
+    order = np.lexsort((edges[:, 1], edges[:, 0]))
+    return np.ascontiguousarray(edges[order])
+
+
 def _build_adjacency(
     n: int, edges: np.ndarray, weights: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -417,6 +460,11 @@ def _local_search(
     return sides
 
 
+#: Perturbation budget for the reference solver below. A constant rather than a literal
+#: because it is the one knob that decides whether `audit` finishes in seconds.
+ILS_ITERATIONS = 3000
+
+
 def stronger_solver(instance: MaxCutInstance) -> np.ndarray:
     """Iterated local search: converge, kick, converge, keep what helps.
 
@@ -448,8 +496,13 @@ def stronger_solver(instance: MaxCutInstance) -> np.ndarray:
 
     # Kick size as a fraction of the graph: too small and local search undoes it
     # immediately, too large and it is a restart in disguise.
-    kick = max(2, n // 20)
-    for _ in range(120):
+    kick = max(2, n // 10)
+    # Explicitly bounded. Each iteration is one vectorised local-search descent and costs
+    # well under a millisecond at these track sizes, so a few thousand of them finish in
+    # about a second — the audit runs this over five instances per track and an unbounded
+    # search there is the standard way an audit run turns into a hang. The quality curve
+    # is flat past this point anyway: 10,000 iterations buys under half a percent.
+    for _ in range(ILS_ITERATIONS):
         candidate = current.copy()
         victims = rng.choice(n, size=kick, replace=False)
         candidate[victims] = 1 - candidate[victims]

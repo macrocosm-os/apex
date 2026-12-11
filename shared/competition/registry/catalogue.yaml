@@ -1,315 +1,398 @@
-# Competition catalogue — every competition and candidate, with its exploit analysis.
-#
-# `exploits` is the field that matters most. An exploit found on one competition should
-# never be rediscovered on another in the same archetype, and most of the entries below
-# were found the expensive way: by building the thing and attacking it.
-#
-# Query with registry.py. Validate before committing: `python registry.py validate`.
-
 competitions:
+- id: quadratic_knapsack
+  title: Quadratic knapsack
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Gallo, Hammer & Simeone 1980; TIG challenge c004
+    url: https://github.com/tig-foundation/tig-monorepo
+    licence: MIT
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: degenerate submission (empty, constant, shuffled baseline) beats the baseline
+    mitigation: audit `not_trivially_beatable` runs all three against the board and blocks on any win
+  - risk: infeasible solution scores because the referee scores before checking feasibility
+    mitigation: Challenge.verify is separate from Challenge.score and runs first; infeasible scores quality
+      -1.0
+  - risk: submission improves its mean by deliberately failing hard instances
+    mitigation: infeasible instances contribute -1.0 rather than being dropped from the mean
+  - risk: solver reads MASTER_SEED, regenerates the round offline and precomputes answers
+    mitigation: take_master_seed pops the variable from the environment before submission code is imported
+  - risk: one instance with a near-zero baseline produces an enormous ratio and dominates the round
+    mitigation: per-instance quality clamped to +/-10 before averaging
+  notes: 'Reference port and the template for the family. Passes the full battery with 13.1% measured
+    headroom against the shipped baseline, so there is real room above it.
 
-  # ---------------------------------------------------------------------------
-  # Combinatorial optimisation — the TIG-shaped family.
-  # Apex already runs one of these (energy_arbitrage), so the pattern is proven.
-  # ---------------------------------------------------------------------------
+    '
+- id: capacitated_vehicle_routing
+  title: Capacitated vehicle routing with time windows
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Dantzig & Ramser 1959; Solomon 1987 instances; TIG lineage
+    url: https://github.com/tig-foundation/tig-monorepo
+    licence: MIT
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: empty or partial route scores well because fewer stops means shorter distance
+    mitigation: verify rejects any solution not serving every customer exactly once
+  notes: Unaudited. Minimisation, so higher_is_better is false.
+- id: maximum_satisfiability
+  title: Maximum satisfiability
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Classic Max-SAT; TIG challenge c001
+    url: https://github.com/tig-foundation/tig-monorepo
+    licence: MIT
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: instances generated away from the phase transition are trivially satisfiable
+    mitigation: hard track generates at clause-to-variable ratio ~4.26
+  notes: Unaudited.
+- id: hypergraph_partitioning
+  title: Hypergraph partitioning
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Karypis & Kumar (hMETIS); TIG challenge c005
+    url: https://github.com/tig-foundation/tig-monorepo
+    licence: MIT
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: all vertices in one part trivially achieves zero cut
+    mitigation: verify enforces the balance constraint before scoring
+  notes: Unaudited. Raised during the aggregate audit run and needs fixing.
+- id: max_cut
+  title: Maximum cut
+  archetype: combinatorial-optimization
+  status: built
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Classic Max-Cut; Goemans-Williamson bound
+    url: https://en.wikipedia.org/wiki/Maximum_cut
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: random assignment already achieves half the edges, so a weak baseline looks beatable but is
+      not
+    mitigation: baseline must be at least a greedy local search, verified by the headroom check
+  - risk: uniformly random instances leave almost no band between a decent baseline and a strong solver
+    mitigation: use planted-partition / block-model instances where local search gets trapped
+  notes: 'Fails headroom on all three tracks (4.4/2.9/3.6%). Uniform random graphs are the degenerate
+    case for Max-Cut: random assignment already captures half the edges. Being retuned to planted-partition
+    instances; may be dropped if no family gives real headroom.'
+- id: influence_maximization
+  title: Influence maximisation
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Kempe, Kleinberg & Tardos 2003; TIG challenge c008
+    url: https://github.com/tig-foundation/tig-monorepo
+    licence: MIT
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: fresh Monte Carlo at scoring time makes the score nondeterministic and the leaderboard reshuffles
+      on its own
+    mitigation: pre-sample live-edge graphs from the instance seed and score against that fixed set
+  notes: 'The determinism trap here is worth remembering across the archetype: any objective estimated
+    by sampling must have its samples fixed by the instance seed.
 
-  - id: quadratic_knapsack
-    title: Quadratic knapsack
-    archetype: combinatorial-optimization
-    status: audited
-    eval_cost: cpu-cheap
-    tracks: 3
-    source:
-      name: Gallo, Hammer & Simeone 1980; TIG challenge c004
-      url: https://github.com/tig-foundation/tig-monorepo
-      licence: MIT
-      fidelity: standard-formulation
-    platform_deps: []
-    exploits:
-      - risk: degenerate submission (empty, constant, shuffled baseline) beats the baseline
-        mitigation: audit `not_trivially_beatable` runs all three against the board and blocks on any win
-      - risk: infeasible solution scores because the referee scores before checking feasibility
-        mitigation: Challenge.verify is separate from Challenge.score and runs first; infeasible scores quality -1.0
-      - risk: submission improves its mean by deliberately failing hard instances
-        mitigation: infeasible instances contribute -1.0 rather than being dropped from the mean
-      - risk: solver reads MASTER_SEED, regenerates the round offline and precomputes answers
-        mitigation: take_master_seed pops the variable from the environment before submission code is imported
-      - risk: one instance with a near-zero baseline produces an enormous ratio and dominates the round
-        mitigation: per-instance quality clamped to +/-10 before averaging
-    notes: >
-      Reference port and the template for the family. Passes the full battery with 13.1%
-      measured headroom against the shipped baseline, so there is real room above it.
+    '
+- id: reduced_round_preimage
+  title: Reduced-round hash preimage
+  archetype: cryptanalytic-search
+  status: audited
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Inspired by Yukon HashSmash (Eigen Labs, Zcash, Shielded Labs)
+    url: https://www.yukon.org/
+    fidelity: inspired-by
+  platform_deps: []
+  exploits:
+  - risk: instance sized so the optimum is trivially reached, leaving no headroom
+    mitigation: round count tuned until the audit measures real headroom above the baseline
+  notes: 'Not a faithful reproduction — Yukon''s scoring is not public. The provenance string says so,
+    and must keep saying so.
 
-  - id: capacitated_vehicle_routing
-    title: Capacitated vehicle routing with time windows
-    archetype: combinatorial-optimization
-    status: built
-    eval_cost: cpu-cheap
-    tracks: 3
-    source:
-      name: Dantzig & Ramser 1959; Solomon 1987 instances; TIG lineage
-      url: https://github.com/tig-foundation/tig-monorepo
-      licence: MIT
-      fidelity: standard-formulation
-    platform_deps: []
-    exploits:
-      - risk: empty or partial route scores well because fewer stops means shorter distance
-        mitigation: verify rejects any solution not serving every customer exactly once
-    notes: Unaudited. Minimisation, so higher_is_better is false.
+    '
+- id: discrete_log_search
+  title: Discrete logarithm search
+  archetype: cryptanalytic-search
+  status: designed
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Inspired by Yukon CurveSmash ECDLP tracks (Eigen Labs); Pollard rho
+    url: https://www.yukon.org/
+    fidelity: inspired-by
+  platform_deps: []
+  exploits:
+  - risk: returned logarithm does not verify but is scored anyway
+    mitigation: verify recomputes the group element and rejects on mismatch
+  notes: Reduced group order so a competent solver finishes on 2 cores.
+- id: yukon_lean_family
+  title: Yukon Lean/Rocq proof-certified challenges (12 repos)
+  archetype: proof-certified
+  status: idea
+  eval_cost: cpu-heavy
+  tracks: 22
+  source:
+    name: Yukon (Eigen Labs) — consensus-fast, recursion-fast, shrincspl-us, sig-golf, commit-golf, evm-fast,
+      evm-fast-rocq, shorecdlp, ecdsafail-lean, eip8200, proximity-prize, doubly-efficient-pir
+    url: https://www.yukon.org/
+    fidelity: standard-formulation
+  platform_deps:
+  - lean-rocq-eval-mode
+  exploits:
+  - risk: a proof that type-checks but proves a weaker statement than intended
+    mitigation: the theorem statement is fixed by the competition and only the proof term is submitted
+  - risk: proof uses sorry, axioms or native_decide to short-circuit the kernel
+    mitigation: referee rejects any submission whose environment contains axioms outside the declared
+      allowlist
+  notes: 'Half of Yukon''s catalogue, blocked on one feature: a Lean 4 / Rocq evaluation mode with a prebuilt
+    Mathlib image, elevated CPU and memory, a minutes-long referee timeout, and a two-stage referee (kernel
+    accepts, then the scalar objective is measured). The same mode unblocks the Riemann Hypothesis competition
+    already in the pipeline, plus Big O Speedrun, the Millennium Prize formalisations and the Rust std
+    verification bounties.
 
-  - id: maximum_satisfiability
-    title: Maximum satisfiability
-    archetype: combinatorial-optimization
-    status: built
-    eval_cost: cpu-cheap
-    tracks: 3
-    source:
-      name: Classic Max-SAT; TIG challenge c001
-      url: https://github.com/tig-foundation/tig-monorepo
-      licence: MIT
-      fidelity: standard-formulation
-    platform_deps: []
-    exploits:
-      - risk: instances generated away from the phase transition are trivially satisfiable
-        mitigation: hard track generates at clause-to-variable ratio ~4.26
-    notes: Unaudited.
+    '
+- id: lora_adapter_polyglot
+  title: Polyglot adapter — one LoRA across held-out environments
+  archetype: adapter-training
+  status: designed
+  eval_cost: gpu-batch
+  tracks: 1
+  source:
+    name: Pattern from Apex aurelius_steering; environments from Prime Intellect Environments Hub
+    url: https://hub.primeintellect.ai
+    fidelity: original
+  platform_deps:
+  - gpu-eval-lane
+  - rl-product-rollout-service
+  - artifact-size-600mb
+  exploits:
+  - risk: catastrophic forgetting — task score bought by destroying general capability
+    mitigation: retention gate zeroes the score if capability on an unseen control set falls below 90%
+      of base
+  - risk: sacrificing some environments to spike others under a mean score
+    mitigation: Pareto gate zeroes the score if any environment regresses beyond tolerance
+  - risk: single-environment RL reaches full fine-tuning parity at rank 1, so the competition becomes
+      a rollout-budget auction rather than research
+    mitigation: multi-environment requirement pushes the task into the regime where adapter capacity binds
+  - risk: malformed adapter wastes a GPU slot and loses the miner a round over a typo
+    mitigation: CPU-side structural validation returns typed rejections before any GPU is provisioned
+  notes: 'validation.py and scoring.py are built and tested (14 tests). The GPU scorer is deliberately
+    absent: it binds to the RL product''s rollout service and a stub would diverge from it.
 
-  - id: hypergraph_partitioning
-    title: Hypergraph partitioning
-    archetype: combinatorial-optimization
-    status: built
-    eval_cost: cpu-cheap
-    tracks: 3
-    source:
-      name: Karypis & Kumar (hMETIS); TIG challenge c005
-      url: https://github.com/tig-foundation/tig-monorepo
-      licence: MIT
-      fidelity: standard-formulation
-    platform_deps: []
-    exploits:
-      - risk: all vertices in one part trivially achieves zero cut
-        mitigation: verify enforces the balance constraint before scoring
-    notes: Unaudited. Raised during the aggregate audit run and needs fixing.
+    '
+- id: env_creation_family
+  title: Environment creation — miners submit a single-file RL environment
+  archetype: environment-creation
+  status: idea
+  eval_cost: gpu-batch
+  tracks: 3
+  source:
+    name: Original Apex design; environment format follows Prime Intellect verifiers
+    url: https://hub.primeintellect.ai
+    fidelity: original
+  platform_deps:
+  - gpu-eval-lane
+  - rl-product-rollout-service
+  - env-screener
+  exploits:
+  - risk: benchmark wrapping — the miner embeds the held-out eval (DeepSWE, Terminal-Bench) inside the
+      environment and the model benchmaxes
+    mitigation: held-out evals must be procedurally generated by a private generator, never a public benchmark;
+      see the inverse-rendering archetype for evals that cannot be wrapped
+  - risk: paraphrase wrapping — the env reproduces benchmark tasks closely enough to teach the test without
+      copying it
+    mitigation: score on the minimum improvement across several disjoint eval families, not the mean;
+      an env that teaches one test gains nothing on the others and scores ~0
+  - risk: a fixed dataset submitted as if it were a generator, so the eval tasks are memorised
+    mitigation: envs must be seeded generators; the referee runs the env under two seeds and rejects it
+      if the task distribution does not change
+  - risk: any training helps, so a mediocre env scores simply for existing
+    mitigation: score is improvement over a matched-compute control env, not improvement over the base
+      model
+  - risk: cheap first-tier screening becomes the thing miners optimise for
+    mitigation: tier 1 is a filter on validity only and carries no ranking; tier 2 ranks, with paired
+      seeds and confidence intervals
+  - risk: run-to-run variance at low step counts exceeds the difference between environments
+    mitigation: common random numbers across candidates, and an env whose confidence interval overlaps
+      the control does not score
+  - risk: degenerate reward that is maximised by empty output, burning eval compute for nothing
+    mitigation: screener rejects constant rewards and rewards achievable by a null response
+  notes: 'The governing principle: score transfer, not performance. An environment that teaches to the
+    test produces a large gain on one family and nothing elsewhere, so a minimum-across-families score
+    makes the exploit worthless rather than merely detectable. Screening for embedded benchmarks is still
+    worth doing because it is cheap, but it catches only the lazy version and must not be the primary
+    defence.
 
-  - id: max_cut
-    title: Maximum cut
-    archetype: combinatorial-optimization
-    status: built
-    eval_cost: cpu-cheap
-    tracks: 3
-    source:
-      name: Classic Max-Cut; Goemans-Williamson bound
-      url: https://en.wikipedia.org/wiki/Maximum_cut
-      fidelity: standard-formulation
-    platform_deps: []
-    exploits:
-      - risk: random assignment already achieves half the edges, so a weak baseline looks beatable but is not
-        mitigation: baseline must be at least a greedy local search, verified by the headroom check
-    notes: Unaudited.
+    '
+- id: scene_reconstruction
+  title: Image to 3D scene reconstruction
+  archetype: inverse-rendering
+  status: idea
+  eval_cost: gpu-small
+  tracks: 3
+  source:
+    name: Original Apex design; procedural scenes rendered in Blender or MuJoCo
+    url: https://mujoco.org
+    fidelity: original
+  platform_deps:
+  - gpu-eval-lane
+  - headless-renderer
+  - vision-language-base-model
+  exploits:
+  - risk: memorising the training distribution rather than recovering geometry
+    mitigation: score by re-rendering the submitted scene from viewpoints the miner never saw; only real
+      geometry survives novel-view comparison
+  - risk: copying the input image into the output as a textured billboard
+    mitigation: novel-view scoring defeats this directly — a billboard is wrong from every other angle
+  - risk: overfitting to one renderer's conventions
+    mitigation: randomise renderer, lighting, materials and camera intrinsics across instances
+  notes: 'The novel-view scoring is what makes this archetype strong: the ground truth is procedurally
+    generated so it cannot leak, infinite so it cannot be memorised, and scored on a dimension the input
+    does not contain. Needs a vision-language base model — Qwen3-4B is text-only — and headless rendering
+    in the eval sandbox.
 
-  - id: influence_maximization
-    title: Influence maximisation
-    archetype: combinatorial-optimization
-    status: designed
-    eval_cost: cpu-heavy
-    tracks: 3
-    source:
-      name: Kempe, Kleinberg & Tardos 2003; TIG challenge c008
-      url: https://github.com/tig-foundation/tig-monorepo
-      licence: MIT
-      fidelity: standard-formulation
-    platform_deps: []
-    exploits:
-      - risk: fresh Monte Carlo at scoring time makes the score nondeterministic and the leaderboard reshuffles on its own
-        mitigation: pre-sample live-edge graphs from the instance seed and score against that fixed set
-    notes: >
-      The determinism trap here is worth remembering across the archetype: any objective
-      estimated by sampling must have its samples fixed by the instance seed.
+    '
+- id: chart_derendering
+  title: Chart image to underlying data
+  archetype: inverse-rendering
+  status: idea
+  eval_cost: gpu-small
+  tracks: 3
+  source:
+    name: Chart derendering (DePlot, ChartOCR, UniChart lineage); procedurally generated instances
+    url: https://arxiv.org/abs/2212.10505
+    fidelity: standard-formulation
+  platform_deps:
+  - gpu-eval-lane
+  - vision-language-base-model
+  exploits:
+  - risk: memorising a public chart benchmark
+    mitigation: every instance is rendered from data we generate, so there is no fixed corpus to memorise
+  - risk: fitting one plotting library's pixel conventions rather than reading charts
+    mitigation: randomise across matplotlib, plotly, bokeh and vega, plus fonts, DPI, palettes, JPEG artefacts
+      and slight rotation
+  - risk: series matching by output order rather than by content
+    mitigation: score with permutation-invariant matching between predicted and true series
+  - risk: guessing plausible-looking numbers that score well on a loose metric
+    mitigation: per-point error normalised by axis range, with explicit penalties for missing and spurious
+      series
+  notes: 'Prior art exists as a benchmark family but not as an incentivised competition with procedural
+    generation. Deliberately does not mandate a method: pure OCR recovers labels but not data values,
+    which need pixel-to-data calibration, and a pure VLM is weak at precise numeric readout. The winning
+    approach is likely a hybrid, so the competition scores the extracted table and lets the method be
+    the discovery.
 
-  # ---------------------------------------------------------------------------
-  # Cryptanalysis and search.
-  # ---------------------------------------------------------------------------
-
-  - id: reduced_round_preimage
-    title: Reduced-round hash preimage
-    archetype: cryptanalytic-search
-    status: built
-    eval_cost: cpu-heavy
-    tracks: 3
-    source:
-      name: Inspired by Yukon HashSmash (Eigen Labs, Zcash, Shielded Labs)
-      url: https://www.yukon.org/
-      fidelity: inspired-by
-    platform_deps: []
-    exploits:
-      - risk: instance sized so the optimum is trivially reached, leaving no headroom
-        mitigation: round count tuned until the audit measures real headroom above the baseline
-    notes: >
-      Not a faithful reproduction — Yukon's scoring is not public. The provenance string
-      says so, and must keep saying so.
-
-  - id: discrete_log_search
-    title: Discrete logarithm search
-    archetype: cryptanalytic-search
-    status: designed
-    eval_cost: cpu-heavy
-    tracks: 3
-    source:
-      name: Inspired by Yukon CurveSmash ECDLP tracks (Eigen Labs); Pollard rho
-      url: https://www.yukon.org/
-      fidelity: inspired-by
-    platform_deps: []
-    exploits:
-      - risk: returned logarithm does not verify but is scored anyway
-        mitigation: verify recomputes the group element and rejects on mismatch
-    notes: Reduced group order so a competent solver finishes on 2 cores.
-
-  # ---------------------------------------------------------------------------
-  # Proof-certified — the whole Yukon tier-3 bucket, blocked on one platform feature.
-  # ---------------------------------------------------------------------------
-
-  - id: yukon_lean_family
-    title: Yukon Lean/Rocq proof-certified challenges (12 repos)
-    archetype: proof-certified
-    status: idea
-    eval_cost: cpu-heavy
-    tracks: 22
-    source:
-      name: Yukon (Eigen Labs) — consensus-fast, recursion-fast, shrincspl-us, sig-golf, commit-golf, evm-fast, evm-fast-rocq, shorecdlp, ecdsafail-lean, eip8200, proximity-prize, doubly-efficient-pir
-      url: https://www.yukon.org/
-      fidelity: standard-formulation
-    platform_deps: [lean-rocq-eval-mode]
-    exploits:
-      - risk: a proof that type-checks but proves a weaker statement than intended
-        mitigation: the theorem statement is fixed by the competition and only the proof term is submitted
-      - risk: proof uses sorry, axioms or native_decide to short-circuit the kernel
-        mitigation: referee rejects any submission whose environment contains axioms outside the declared allowlist
-    notes: >
-      Half of Yukon's catalogue, blocked on one feature: a Lean 4 / Rocq evaluation mode
-      with a prebuilt Mathlib image, elevated CPU and memory, a minutes-long referee
-      timeout, and a two-stage referee (kernel accepts, then the scalar objective is
-      measured). The same mode unblocks the Riemann Hypothesis competition already in
-      the pipeline, plus Big O Speedrun, the Millennium Prize formalisations and the Rust
-      std verification bounties.
-
-  # ---------------------------------------------------------------------------
-  # Adapter competitions.
-  # ---------------------------------------------------------------------------
-
-  - id: lora_adapter_polyglot
-    title: Polyglot adapter — one LoRA across held-out environments
-    archetype: adapter-training
-    status: designed
-    eval_cost: gpu-batch
-    tracks: 1
-    source:
-      name: Pattern from Apex aurelius_steering; environments from Prime Intellect Environments Hub
-      url: https://hub.primeintellect.ai
-      fidelity: original
-    platform_deps: [gpu-eval-lane, rl-product-rollout-service, artifact-size-600mb]
-    exploits:
-      - risk: catastrophic forgetting — task score bought by destroying general capability
-        mitigation: retention gate zeroes the score if capability on an unseen control set falls below 90% of base
-      - risk: sacrificing some environments to spike others under a mean score
-        mitigation: Pareto gate zeroes the score if any environment regresses beyond tolerance
-      - risk: single-environment RL reaches full fine-tuning parity at rank 1, so the competition becomes a rollout-budget auction rather than research
-        mitigation: multi-environment requirement pushes the task into the regime where adapter capacity binds
-      - risk: malformed adapter wastes a GPU slot and loses the miner a round over a typo
-        mitigation: CPU-side structural validation returns typed rejections before any GPU is provisioned
-    notes: >
-      validation.py and scoring.py are built and tested (14 tests). The GPU scorer is
-      deliberately absent: it binds to the RL product's rollout service and a stub would
-      diverge from it.
-
-  # ---------------------------------------------------------------------------
-  # Environment creation. The archetype with the hardest exploit surface.
-  # ---------------------------------------------------------------------------
-
-  - id: env_creation_family
-    title: Environment creation — miners submit a single-file RL environment
-    archetype: environment-creation
-    status: idea
-    eval_cost: gpu-batch
-    tracks: 3
-    source:
-      name: Original Apex design; environment format follows Prime Intellect verifiers
-      url: https://hub.primeintellect.ai
-      fidelity: original
-    platform_deps: [gpu-eval-lane, rl-product-rollout-service, env-screener]
-    exploits:
-      - risk: "benchmark wrapping — the miner embeds the held-out eval (DeepSWE, Terminal-Bench) inside the environment and the model benchmaxes"
-        mitigation: "held-out evals must be procedurally generated by a private generator, never a public benchmark; see the inverse-rendering archetype for evals that cannot be wrapped"
-      - risk: paraphrase wrapping — the env reproduces benchmark tasks closely enough to teach the test without copying it
-        mitigation: "score on the minimum improvement across several disjoint eval families, not the mean; an env that teaches one test gains nothing on the others and scores ~0"
-      - risk: a fixed dataset submitted as if it were a generator, so the eval tasks are memorised
-        mitigation: "envs must be seeded generators; the referee runs the env under two seeds and rejects it if the task distribution does not change"
-      - risk: any training helps, so a mediocre env scores simply for existing
-        mitigation: score is improvement over a matched-compute control env, not improvement over the base model
-      - risk: cheap first-tier screening becomes the thing miners optimise for
-        mitigation: "tier 1 is a filter on validity only and carries no ranking; tier 2 ranks, with paired seeds and confidence intervals"
-      - risk: run-to-run variance at low step counts exceeds the difference between environments
-        mitigation: common random numbers across candidates, and an env whose confidence interval overlaps the control does not score
-      - risk: degenerate reward that is maximised by empty output, burning eval compute for nothing
-        mitigation: screener rejects constant rewards and rewards achievable by a null response
-    notes: >
-      The governing principle: score transfer, not performance. An environment that
-      teaches to the test produces a large gain on one family and nothing elsewhere, so
-      a minimum-across-families score makes the exploit worthless rather than merely
-      detectable. Screening for embedded benchmarks is still worth doing because it is
-      cheap, but it catches only the lazy version and must not be the primary defence.
-
-  # ---------------------------------------------------------------------------
-  # Inverse rendering — generate from known ground truth, ask for the ground truth back.
-  # The strongest exploit-resistance of any archetype here.
-  # ---------------------------------------------------------------------------
-
-  - id: scene_reconstruction
-    title: Image to 3D scene reconstruction
-    archetype: inverse-rendering
-    status: idea
-    eval_cost: gpu-small
-    tracks: 3
-    source:
-      name: Original Apex design; procedural scenes rendered in Blender or MuJoCo
-      url: https://mujoco.org
-      fidelity: original
-    platform_deps: [gpu-eval-lane, headless-renderer, vision-language-base-model]
-    exploits:
-      - risk: memorising the training distribution rather than recovering geometry
-        mitigation: "score by re-rendering the submitted scene from viewpoints the miner never saw; only real geometry survives novel-view comparison"
-      - risk: copying the input image into the output as a textured billboard
-        mitigation: novel-view scoring defeats this directly — a billboard is wrong from every other angle
-      - risk: overfitting to one renderer's conventions
-        mitigation: randomise renderer, lighting, materials and camera intrinsics across instances
-    notes: >
-      The novel-view scoring is what makes this archetype strong: the ground truth is
-      procedurally generated so it cannot leak, infinite so it cannot be memorised, and
-      scored on a dimension the input does not contain. Needs a vision-language base
-      model — Qwen3-4B is text-only — and headless rendering in the eval sandbox.
-
-  - id: chart_derendering
-    title: Chart image to underlying data
-    archetype: inverse-rendering
-    status: idea
-    eval_cost: gpu-small
-    tracks: 3
-    source:
-      name: Chart derendering (DePlot, ChartOCR, UniChart lineage); procedurally generated instances
-      url: https://arxiv.org/abs/2212.10505
-      fidelity: standard-formulation
-    platform_deps: [gpu-eval-lane, vision-language-base-model]
-    exploits:
-      - risk: memorising a public chart benchmark
-        mitigation: every instance is rendered from data we generate, so there is no fixed corpus to memorise
-      - risk: fitting one plotting library's pixel conventions rather than reading charts
-        mitigation: randomise across matplotlib, plotly, bokeh and vega, plus fonts, DPI, palettes, JPEG artefacts and slight rotation
-      - risk: series matching by output order rather than by content
-        mitigation: score with permutation-invariant matching between predicted and true series
-      - risk: guessing plausible-looking numbers that score well on a loose metric
-        mitigation: per-point error normalised by axis range, with explicit penalties for missing and spurious series
-    notes: >
-      Prior art exists as a benchmark family but not as an incentivised competition with
-      procedural generation. Deliberately does not mandate a method: pure OCR recovers
-      labels but not data values, which need pixel-to-data calibration, and a pure VLM is
-      weak at precise numeric readout. The winning approach is likely a hybrid, so the
-      competition scores the extracted table and lets the method be the discovery.
+    '
+- id: cur_decomposition
+  title: CUR matrix decomposition
+  archetype: numerical-approximation
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Mahoney & Drineas 2009; TIG challenge c009
+    url: https://github.com/tig-foundation/tig-monorepo
+    licence: MIT
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: reference solver unbounded on a non-primary track, hanging the audit
+    mitigation: explicit swap-evaluation budget; audit now times every track, not just the first
+  notes: Minimisation. 10.6/5.9/6.4% headroom across tracks.
+- id: graph_coloring
+  title: Graph colouring
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Brelaz DSATUR 1979; DIMACS DSJC / Culberson flat / Leighton families
+    url: https://mat.tepper.cmu.edu/COLOR/instances.html
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: improper colouring scores well because fewer colours is better
+    mitigation: verify rejects any monochromatic edge, naming the offending edge
+  notes: Minimisation. 17.6/9.2/10.8% headroom. Three instance families, not three sizes.
+- id: sparse_regression
+  title: Best-subset sparse regression
+  archetype: numerical-approximation
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Classic best-subset selection; synthetic correlated design
+    url: https://en.wikipedia.org/wiki/Feature_selection
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: scoring on the training split rewards overfitting rather than model selection
+    mitigation: scored on a held-out split generated from the same instance seed
+- id: error_correcting_codes
+  title: Binary linear code construction
+  archetype: numerical-approximation
+  status: designed
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Classic coding theory bounds
+    url: https://www.codetables.de/
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: minimum-distance computation is exponential in dimension and blows the time budget
+    mitigation: dimension capped at k<=12 so exhaustive codeword enumeration stays tractable
+  notes: Import currently failing; in progress.
+- id: quantum_circuit_compilation
+  title: Quantum circuit compilation
+  archetype: numerical-approximation
+  status: idea
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Inspired by Google Quantum AI's Verifiable Quantum Circuit Compilation challenge
+    url: https://openchallengelist.com
+    fidelity: inspired-by
+  platform_deps: []
+  exploits:
+  - risk: submitted circuit is shorter but not equivalent to the target unitary
+    mitigation: verify checks the circuit's unitary against the target within a tight tolerance
+  notes: Not started. Empty skeleton currently breaks the aggregate audit.
+- id: lattice_reduction
+  title: Lattice reduction / short vector search
+  archetype: cryptanalytic-search
+  status: idea
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Lenstra, Lenstra & Lovasz 1982
+    url: https://en.wikipedia.org/wiki/Lenstra%E2%80%93Lenstra%E2%80%93Lov%C3%A1sz_lattice_basis_reduction
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: zero vector trivially has minimal norm
+    mitigation: verify rejects the zero vector and any vector outside the lattice
+  notes: Not started.

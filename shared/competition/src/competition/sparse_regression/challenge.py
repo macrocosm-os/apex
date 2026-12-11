@@ -136,16 +136,16 @@ class SparseRegression(Challenge):
                     "n_train": 120,
                     "n_holdout": 2000,
                     "k": 12,
-                    "block_size": 6,
-                    "rho": 0.3,
+                    "block_size": 10,
+                    "rho": 0.6,
                     "support_size": 12,
                     "snr": 6.0,
                     "regime": "wide",
                 },
                 description=(
-                    "p far greater than n: 400 features, 120 training rows, mild "
-                    "correlation. A screening regime, where the enemy is the false "
-                    "positive that happens to track the noise. The hard tier."
+                    "p far greater than n: 400 features, 120 training rows, blocks of "
+                    "ten at moderate correlation. A screening regime, where the enemy "
+                    "is the false positive that happens to track the noise. The hard tier."
                 ),
             ),
         ]
@@ -426,13 +426,20 @@ def stronger_solver(instance: SparseRegressionInstance) -> np.ndarray:
             total += float(resid @ resid)
         return total
 
-    current = cv_error(selected)
+    def candidate_pool() -> list[int]:
+        """The unselected columns most correlated with the current residual.
 
-    coef = _ols_fit(X, y, np.array(sorted(selected), dtype=np.int64))
-    residual = y - X[:, sorted(selected)] @ coef
-    strength = np.abs(X.T @ residual)
-    strength[selected] = -np.inf
-    pool = [int(i) for i in np.argsort(-strength)[:STRONGER_MAX_CANDIDATES]]
+        Recomputed each pass: once a swap lands, what the remaining budget should be
+        spent on changes, and a pool frozen at the greedy solution goes stale.
+        """
+        coef = _ols_fit(X, y, np.array(sorted(selected), dtype=np.int64))
+        residual = y - X[:, sorted(selected)] @ coef
+        strength = np.abs(X.T @ residual)
+        strength[selected] = -np.inf
+        return [int(i) for i in np.argsort(-strength)[:STRONGER_MAX_CANDIDATES]]
+
+    current = cv_error(selected)
+    pool = candidate_pool()
 
     for _ in range(STRONGER_MAX_PASSES):
         improved = False
@@ -453,6 +460,7 @@ def stronger_solver(instance: SparseRegressionInstance) -> np.ndarray:
                 improved = True
                 if out not in pool:
                     pool.append(out)
+        pool = candidate_pool()
         if not improved:
             break
 
