@@ -91,10 +91,11 @@ class MaximumSatisfiability(Challenge):
                 ),
             ),
             Track(
-                name="overconstrained-n800-r6.50",
-                params={"num_vars": 800, "ratio": 6.50},
+                name="overconstrained-n800-r5.20",
+                params={"num_vars": 800, "ratio": 5.20},
                 description=(
-                    "800 variables at ratio 6.50, deep in the unsatisfiable region. No "
+                    "800 variables at ratio 5.20, past the threshold and unsatisfiable "
+                    "with high probability. No "
                     "assignment satisfies every clause, so this is Max-SAT proper and "
                     "the contest is over the last few percent of clauses."
                 ),
@@ -149,9 +150,26 @@ class MaximumSatisfiability(Challenge):
         return Verdict.ok()
 
     def score(self, instance: MaxSatInstance, solution) -> float:
+        """Clauses satisfied, measured above the random-assignment floor of 7m/8.
+
+        The objective maximised is the number of satisfied clauses; the constant 7m/8 is
+        subtracted so the reported value is the part of the result a solver is actually
+        responsible for. A uniformly random assignment satisfies 7/8 of a 3-CNF formula
+        in expectation, so without the shift every solver reports a number between
+        0.875m and m, and Apex's relative-quality metric — (mine - baseline)/|baseline|
+        — compresses the entire competitive range into roughly one percent. The shift is
+        affine: it reorders nothing, more satisfied clauses still scores higher, and
+        `satisfied = score + 7m/8` recovers the raw count, which `describe_instance`
+        keeps on the dashboard.
+        """
         assignment = self._as_assignment(instance, solution)
         satisfied = (assignment[instance.clause_vars] == instance.clause_signs).any(axis=1)
-        return float(int(satisfied.sum()))
+        return float(int(satisfied.sum()) - self.random_floor(instance))
+
+    @staticmethod
+    def random_floor(instance: MaxSatInstance) -> float:
+        """Expected number of satisfied clauses under a uniformly random assignment."""
+        return 7.0 * instance.num_clauses / 8.0
 
     def baseline(self, instance: MaxSatInstance) -> np.ndarray:
         """Jeroslow-Wang greedy: the textbook approximation, not a straw man.
@@ -212,6 +230,7 @@ class MaximumSatisfiability(Challenge):
             "num_vars": instance.num_vars,
             "num_clauses": instance.num_clauses,
             "ratio": round(instance.num_clauses / instance.num_vars, 3),
+            "random_floor": self.random_floor(instance),
         }
 
     @staticmethod
@@ -280,8 +299,8 @@ def stronger_solver(instance: MaxSatInstance) -> np.ndarray:
 
     # Deterministic noise: derived from the formula itself, never from global state.
     rng = generator(derive(bytes(32), "walksat"))
-    noise = 0.45
-    max_flips = 60 * instance.num_vars
+    noise = 0.40
+    max_flips = 1500 * instance.num_vars
 
     def satisfied_counts(x: np.ndarray) -> np.ndarray:
         return (x[clause_vars] == clause_signs).sum(axis=1).astype(np.int64)
@@ -292,9 +311,10 @@ def stronger_solver(instance: MaxSatInstance) -> np.ndarray:
 
     best_assignment = assignment.copy()
     best_unsat = len(unsat)
+    since_improvement = 0
+    restart_after = 25 * instance.num_vars
 
     vars_list = clause_vars.tolist()
-    signs_list = clause_signs.tolist()
     occ_list = occ_clauses.tolist()
     off_list = occ_offsets.tolist()
     true_list = true_count.tolist()
@@ -323,23 +343,24 @@ def stronger_solver(instance: MaxSatInstance) -> np.ndarray:
         clause = unsat[pick % len(unsat)]
         candidates = vars_list[clause]
 
-        if coin < noise:
+        flip_var, best_break = candidates[0], None
+        for var in candidates:
+            # Breaking a clause means removing its *only* true literal.
+            lit = literal(var, assign_list[var])
+            broken = 0
+            for idx in range(off_list[lit], off_list[lit + 1]):
+                if true_list[occ_list[idx]] == 1:
+                    broken += 1
+                    if best_break is not None and broken >= best_break:
+                        break
+            if best_break is None or broken < best_break:
+                flip_var, best_break = var, broken
+
+        # Selman-Kautz-Cohen: take a free flip whenever one exists, otherwise flip the
+        # least damaging variable, except with probability `noise`, where a random
+        # variable of the clause is taken instead so the search can leave a basin.
+        if best_break and coin < noise:
             flip_var = candidates[pick % 3]
-        else:
-            flip_var, best_break = candidates[0], None
-            for var in candidates:
-                # Breaking a clause means removing its *only* true literal.
-                lit = literal(var, assign_list[var])
-                broken = 0
-                for idx in range(off_list[lit], off_list[lit + 1]):
-                    if true_list[occ_list[idx]] == 1:
-                        broken += 1
-                        if best_break is not None and broken >= best_break:
-                            break
-                if best_break is None or broken < best_break:
-                    flip_var, best_break = var, broken
-            if best_break and coin < noise + 0.1:
-                flip_var = candidates[pick % 3]
 
         old_value = assign_list[flip_var]
         new_value = not old_value
@@ -368,6 +389,20 @@ def stronger_solver(instance: MaxSatInstance) -> np.ndarray:
         if len(unsat) < best_unsat:
             best_unsat = len(unsat)
             best_assignment = np.array(assign_list, dtype=bool)
+            since_improvement = 0
+        else:
+            since_improvement += 1
+            if since_improvement >= restart_after:
+                # Over-constrained formulas have no satisfying assignment, so a plain
+                # walk drifts away from the good region and never returns. Restarting
+                # from the incumbent turns the walk into an optimiser: it keeps the
+                # best assignment found and explores around it instead of from wherever
+                # the noise happened to leave it.
+                since_improvement = 0
+                assign_list = best_assignment.tolist()
+                true_list = satisfied_counts(best_assignment).tolist()
+                unsat = [i for i, t in enumerate(true_list) if t == 0]
+                position = {c: i for i, c in enumerate(unsat)}
 
     if not unsat:
         return np.array(assign_list, dtype=bool)

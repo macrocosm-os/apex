@@ -91,11 +91,12 @@ class CURDecomposition(Challenge):
         return [
             Track(
                 name="fast-decay-120x160",
-                params={"m": 120, "n": 160, "k": 10, "alpha": 1.2, "noise": 0.02, "spikes": 0},
+                params={"m": 120, "n": 160, "k": 10, "alpha": 0.9, "noise": 0.03, "spikes": 6},
                 description=(
-                    "A small matrix whose spectrum decays quickly and whose energy is "
-                    "spread evenly across columns. Leverage scores are close to right "
-                    "here; the margin is in the last few swaps."
+                    "A small matrix with a clean low-rank core, a few spiked columns, "
+                    "and only ten picks on each axis. Small enough to search hard, so "
+                    "the margin here is in how well a solver trades coverage against "
+                    "redundancy rather than in how much compute it can spend."
                 ),
             ),
             Track(

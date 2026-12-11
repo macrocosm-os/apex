@@ -103,20 +103,21 @@ class HypergraphPartitioning(Challenge):
                 ),
             ),
             Track(
-                name="k8-weak-signal",
+                name="k8-tight-balance",
                 params={
                     "n": 2000,
                     "k": 8,
                     "nets_per_vertex": 4.0,
-                    "net_size_max": 16,
-                    "locality": 0.50,
-                    "epsilon": 0.02,
+                    "net_size_max": 8,
+                    "locality": 0.85,
+                    "epsilon": 0.03,
                     "groups": 8,
                 },
                 description=(
-                    "2000 vertices into 8 parts at half locality and a 2% balance "
-                    "tolerance. Half the nets are global noise and nearly every move is "
-                    "blocked by balance. The hard tier."
+                    "2000 vertices into 8 parts with a 3% balance tolerance. The planted "
+                    "structure is strong but eight-way balance leaves almost no slack, so "
+                    "most single-vertex moves are blocked and progress needs swaps. The "
+                    "hard tier."
                 ),
             ),
         ]
