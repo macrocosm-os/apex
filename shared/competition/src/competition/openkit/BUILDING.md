@@ -40,6 +40,10 @@ python -m competition.<name>.harness audit
 All five blocking checks must pass. `headroom` must also pass, or the competition
 cannot be cleared past the 1% improvement threshold by anyone and will sit dead.
 
+The calibration checks run on **every track**, not just the first. Each track is its own
+Apex competition with its own leaderboard and emissions, so each must clear the bar
+independently.
+
 ## Rules that are not negotiable
 
 **Determinism.** Instances derive only from `(master_seed, track, nonce)` via
@@ -72,3 +76,23 @@ thing that any solver orders identically.
 Instance sizes must solve on **2 cores**. The audit times the baseline and requires it
 inside a quarter of the per-instance limit, because a miner's solver is expected to cost
 far more than the baseline it is beating.
+
+
+## What the audit cannot see
+
+The battery checks calibration and robustness. It cannot check mechanism design, and two
+real failures found this way were both invisible to it:
+
+**Headroom that is really budget.** If the baseline's search budget is modest, a stronger
+solver beats it and `headroom` passes — but miners then win by running the same algorithm
+longer, which is a compute auction, not research. Re-measure headroom with the baseline
+given 2–3x its budget. If the gap collapses, it was never structural.
+
+**A score the submission can bypass.** Any objective measured by instrumentation inside
+the submission's address space is gameable. One competition charged "group operations
+used" via a counted oracle that also held the modulus as an attribute; a submission that
+read it and solved off the books was charged nothing and scored a perfect 1.000 against
+the honest baseline's 0.500. Nothing in-process fixes this — the measured resource has to
+live outside the submission's reach.
+
+Both of these need a reader. Neither is a check that can be written.

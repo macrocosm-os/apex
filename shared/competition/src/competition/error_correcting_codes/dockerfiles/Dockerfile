@@ -7,14 +7,16 @@ RUN apt-get update && apt-get install -y \
     g++ \
     && rm -rf /var/lib/apt/lists/*
 
-COPY dockerfiles/requirements.txt .
+# Build context is `shared/competition/src`, so every COPY path below is spelled the way
+# the repository spells it and the import path `competition.error_correcting_codes`
+# survives into the image unchanged.
+COPY competition/error_correcting_codes/dockerfiles/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# The competition package and the shared openkit it builds on. Paths mirror the
-# repository layout so `python -m competition.error_correcting_codes.harness` works unchanged.
-COPY openkit/ /app/competition/openkit/
-COPY error_correcting_codes/ /app/competition/error_correcting_codes/
-RUN touch /app/competition/__init__.py
+# openkit comes along because the challenge imports it; nothing else in the tree does.
+COPY competition/__init__.py /app/competition/__init__.py
+COPY competition/openkit/ /app/competition/openkit/
+COPY competition/error_correcting_codes/ /app/competition/error_correcting_codes/
 
 ENV PYTHONPATH=/app:/workspace
 

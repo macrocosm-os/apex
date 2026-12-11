@@ -78,7 +78,7 @@ competitions:
 - id: max_cut
   title: Maximum cut
   archetype: combinatorial-optimization
-  status: built
+  status: audited
   eval_cost: cpu-cheap
   tracks: 3
   source:
@@ -92,9 +92,9 @@ competitions:
     mitigation: baseline must be at least a greedy local search, verified by the headroom check
   - risk: uniformly random instances leave almost no band between a decent baseline and a strong solver
     mitigation: use planted-partition / block-model instances where local search gets trapped
-  notes: 'Fails headroom on all three tracks (4.4/2.9/3.6%). Uniform random graphs are the degenerate
-    case for Max-Cut: random assignment already captures half the edges. Being retuned to planted-partition
-    instances; may be dropped if no family gives real headroom.'
+  notes: 'Audited and green, but narrowly: 5.6-6.1% on the audit seed, ranging 5.3-7.2% across five seeds.
+    Planted-block instances replaced the uniform random ones; baseline untouched. The one competition
+    that will wobble if the bar or the audit seed moves.'
 - id: influence_maximization
   title: Influence maximisation
   archetype: combinatorial-optimization
@@ -136,18 +136,27 @@ competitions:
 - id: discrete_log_search
   title: Discrete logarithm search
   archetype: cryptanalytic-search
-  status: designed
+  status: built
   eval_cost: cpu-heavy
   tracks: 3
   source:
     name: Inspired by Yukon CurveSmash ECDLP tracks (Eigen Labs); Pollard rho
     url: https://www.yukon.org/
     fidelity: inspired-by
-  platform_deps: []
+  platform_deps:
+  - out-of-process-oracle
   exploits:
   - risk: returned logarithm does not verify but is scored anyway
     mitigation: verify recomputes the group element and rejects on mismatch
-  notes: Reduced group order so a competent solver finishes on 2 cores.
+  - risk: score measured by instrumentation inside the submission's address space, so the submission bypasses
+      the measurement entirely
+    mitigation: run the counted oracle out of process; nothing in-process can fix it. Applies to any 'count
+      the operations' competition
+  notes: 'BLOCKED, do not deploy. The score is ''group operations charged by a counted oracle'', but the
+    oracle lives in the submission''s own address space and exposes the modulus as instance.oracle._p.
+    A submission that reads it and solves off the books is charged nothing. Demonstrated: the bypass scores
+    1.000 against the honest baseline''s 0.500. Needs the group in a separate process before this can
+    ship. Audit passes it - this class of flaw is invisible to the battery.'
 - id: yukon_lean_family
   title: Yukon Lean/Rocq proof-certified challenges (12 repos)
   archetype: proof-certified
@@ -354,7 +363,7 @@ competitions:
 - id: error_correcting_codes
   title: Binary linear code construction
   archetype: numerical-approximation
-  status: designed
+  status: built
   eval_cost: cpu-heavy
   tracks: 3
   source:
@@ -365,7 +374,16 @@ competitions:
   exploits:
   - risk: minimum-distance computation is exponential in dimension and blows the time budget
     mitigation: dimension capped at k<=12 so exhaustive codeword enumeration stays tractable
-  notes: Import currently failing; in progress.
+  - risk: headroom that disappears when the baseline is given a larger budget, so miners win by running
+      the same algorithm longer rather than by thinking
+    mitigation: re-measure headroom at 2-3x the baseline's budget; if it collapses, the gap was budget,
+      not structure
+  notes: Needs review before deploy. Tracks retuned to n24-k10 / n24-k12 / n32-k12 and headroom now measures
+    13.3/20.0/12.5%. But the baseline's search budget is deliberately modest (3 restarts x 200 moves)
+    and at 2.5x that budget headroom collapses to 0% on two tracks - so what is being measured may be
+    'the baseline did not search long enough' rather than real room, which would make it a compute auction
+    rather than a research competition. The proposed fix is to draw the fixed subcode rows as codewords
+    of a known-good code per (n,k) so the per-instance ceiling is genuinely high; not yet done.
 - id: quantum_circuit_compilation
   title: Quantum circuit compilation
   archetype: numerical-approximation
