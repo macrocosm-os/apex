@@ -414,3 +414,60 @@ competitions:
   - risk: zero vector trivially has minimal norm
     mitigation: verify rejects the zero vector and any vector outside the lattice
   notes: Not started.
+- id: bin_packing
+  title: 1-D bin packing with conflicts
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Classic 1-D bin packing; Falkenauer triplet instances
+    url: https://doi.org/10.1007/BF00226291
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: overfilled bin or unplaced item scores well because fewer bins is better
+    mitigation: verify rejects any packing that overfills a bin or drops an item
+  - risk: quadruplet instances leave FFD within 2.6% of the volume bound, so no honest headroom
+    mitigation: family dropped and replaced with Falkenauer triplets; recorded rather than papered over
+  notes: '12.4/12.2/12.4% headroom, unchanged at 2-3x baseline budget and still 10.9-11.2% against best-of-40
+    randomised FFD restarts. Structural: baseline and reference differ in construction rule, not budget.'
+- id: job_shop_scheduling
+  title: Flexible job shop scheduling
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Garey, Johnson & Sethi 1976; TIG lineage
+    url: https://doi.org/10.1287/moor.1.2.117
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: an idle-machine bug in the baseline dispatcher inflated headroom to 22%
+    mitigation: baseline corrected rather than the number kept; headroom fell to 1.5-5.5% and the instance
+      family was changed instead
+  - risk: classical non-flexible job shop had NEGATIVE headroom vs budget - best-of-120 randomised dispatch
+      beat the reference local search
+    mitigation: family blocked and dropped; flexibility 2-3 is load-bearing, at flexibility 4 headroom
+      falls to ~1%
+  notes: 8.4/7.8/8.6% headroom, surviving a 120x-budget baseline. Two instance families built and dropped;
+    both documented in the README.
+- id: set_cover
+  title: Minimum weight set cover
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Classic set cover; Chvatal 1979 greedy
+    url: https://doi.org/10.1287/moor.4.3.233
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: a cover missing elements scores well because lower weight is better
+    mitigation: verify rejects any incomplete cover; the empty solution is infeasible here
+  - risk: planted cover is the obvious optimum, so the board tops out at a number anyone can name in advance
+    mitigation: per-block price jitter and a fragment layer so the planted cover is not optimal
+  notes: '17.2/19.4/14.4% headroom. shadow-600 is the soft spot: roughly half is budget, dropping to 8.9%
+    at 3x, still above the bar. The other two are essentially pure structure.'
