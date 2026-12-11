@@ -530,3 +530,92 @@ competitions:
     has a known clique number of 60 against a baseline of 51, G(5,6) has no published ceiling with an
     unconstrained search reaching 28 against a baseline of 24. The shipped reference solvers understate
     the available room rather than overstating it.'
+- id: fast_matrix_multiplication
+  title: Fast matrix multiplication
+  archetype: record-chase
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Strassen 1969; Laderman 1976; AlphaTensor line; listed on openchallengelist.com
+    url: https://arxiv.org/pdf/1108.2830
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: a decomposition that is shorter but does not reproduce the matmul tensor
+    mitigation: verify reconstructs the tensor in int64 and compares with array_equal - no float tolerance
+      anywhere, since a tolerance would accept wrong algorithms
+  notes: '12.5/14.8/8.3% headroom, immune to the budget probe: the baseline is schoolbook, which has no
+    search budget, so the gap is a mathematical fact rather than a compute margin. But 2 of 3 tracks (ranks
+    7 and 11) have proven-optimal targets and reward rediscovery, not new results. 3x3x3 is the only genuine
+    research tier.'
+- id: quantum_circuit_compilation_v2
+  title: Quantum circuit compilation
+  archetype: combinatorial-optimization
+  status: audited
+  eval_cost: cpu-cheap
+  tracks: 3
+  source:
+    name: Inspired by Google Quantum AI's Verifiable Quantum Circuit Compilation challenge
+    url: https://openchallengelist.com
+    fidelity: inspired-by
+  platform_deps: []
+  exploits:
+  - risk: a shorter circuit that is not equivalent to the target unitary
+    mitigation: verify compares target-dagger times submitted against a phase multiple of the identity
+      at atol 1e-8; global phase forgiven, nothing else
+  - risk: a literal-adjacency peephole baseline gave 43-65% headroom, the signature of a straw man anyone
+      beats on day one with Qiskit's commutative cancellation
+    mitigation: baseline upgraded mid-build to peephole plus one-qubit resynthesis plus commutative cancellation;
+      the reference adds a template rewrite no pairwise rule can reach
+  notes: '13.2/18.8/21.1% headroom, structural: tripling both solvers'' pass limits returns byte-identical
+    circuits, so extra compute buys literally nothing. Instances are planted rather than random - uniformly
+    random Clifford+T has no redundancy and gave zero headroom.'
+- id: lattice_reduction_v2
+  title: Lattice reduction / short vector search
+  archetype: cryptanalytic-search
+  status: built
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Lenstra, Lenstra & Lovasz 1982; Goldstein-Mayer q-ary lattices
+    url: https://en.wikipedia.org/wiki/Lenstra%E2%80%93Lenstra%E2%80%93Lov%C3%A1sz_lattice_basis_reduction
+    fidelity: standard-formulation
+  platform_deps:
+  - big-integer-lattice-backend
+  exploits:
+  - risk: zero vector or a vector outside the lattice trivially has minimal norm
+    mitigation: verify rejects zero and checks the closed-form congruence in exact Python ints
+  - risk: headroom is budget - giving the baseline 3 randomised LLL restarts drops residual margin to
+      0.4/4.7/8.8%, and 9 restarts to 0.0/2.2/-1.9%
+    mitigation: none available in numpy; hard SVP needs big-integer bases and a C backend such as fpylll
+  notes: 'BLOCKED, do not deploy. A compute auction. Root cause is honest and structural: at the dimensions
+    numpy can reduce on 2 cores (n <= 60) SVP is close to solvable, so every method converges to 1.0-1.2x
+    the Gaussian heuristic and the differences are noise. n44-q2e92 is dead outright at 0.0%. Needs a
+    C lattice backend to be a real competition.'
+- id: vector_search_v2
+  title: Approximate nearest neighbour search
+  archetype: numerical-approximation
+  status: built
+  eval_cost: cpu-heavy
+  tracks: 3
+  source:
+    name: Classic ANN; TIG challenge c003; multi-probe LSH (Lv et al. 2007)
+    url: https://github.com/tig-foundation/tig-monorepo
+    licence: MIT
+    fidelity: standard-formulation
+  platform_deps: []
+  exploits:
+  - risk: recall@k needs ground truth on the instance, and a submission that returns instance.ground_truth
+      scores perfect recall having searched nothing
+    mitigation: objective changed to mean Hamming distance of returned neighbours, which is what recall
+      proxies for, is minimised exactly by the true kNN, and has no stealable answer
+  - risk: returning one good neighbour k times lowers mean distance for free
+    mitigation: verify rejects duplicate ids within a row
+  - risk: headroom is budget - giving the baseline 3x the probes beats the reference by a further 10-13%,
+      i.e. negative headroom
+    mitigation: none found; in ANN quality is monotone in how much you scan and probe-ordering is second
+      order
+  notes: BLOCKED, do not deploy. Negative headroom under the budget probe, which is worse than error_correcting_codes.
+    Three instance families were tried and discarded. The objective redesign is sound and worth keeping
+    if the competition is ever revived.
