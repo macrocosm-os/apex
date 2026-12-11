@@ -21,11 +21,13 @@ Isolation notes, because submissions are hostile by assumption:
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import time
 import traceback
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from .challenge import Challenge, Track
 from .rng import instance_seed
@@ -69,6 +71,45 @@ class RoundResult:
         return self.feasible_count == self.total_count
 
 
+class SolverTimeout(Exception):
+    """Raised inside a solver that overran its wall-clock budget."""
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float) -> Iterator[None]:
+    """Interrupt the enclosed block if it overruns.
+
+    Checking elapsed time *after* a solver returns only catches a solver that is slow.
+    It does nothing about one that never returns — an infinite loop, a pathological
+    backtracking search, a `while True` — and that submission hangs the whole evaluation,
+    which the miner cannot distinguish from a platform failure.
+
+    So the limit is enforced with a real interval timer. `SIGALRM` fires inside the
+    solver's own frame and unwinds it as an ordinary exception, which `run_instance`
+    already catches and records as an infeasible instance.
+
+    Two honest limitations. This only interrupts code the interpreter can preempt: a
+    submission blocked inside a long-running C call in numpy will not take the signal
+    until it returns. And signals are delivered on the main thread only. Neither is
+    solvable in-process — the sandbox's own container timeout is the real backstop, and
+    this is the layer that keeps ordinary runaway submissions from reaching it.
+    """
+    if seconds <= 0 or not hasattr(signal, "SIGALRM"):
+        yield
+        return
+
+    def on_alarm(signum, frame):  # noqa: ANN001, ARG001
+        raise SolverTimeout(f"solver exceeded its {seconds:.2f}s limit")
+
+    previous = signal.signal(signal.SIGALRM, on_alarm)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def take_master_seed(default: int = 42) -> int:
     """Read `MASTER_SEED` and strip it from the environment.
 
@@ -101,8 +142,26 @@ def run_instance(
 
     started = time.perf_counter()
     try:
-        solution = solver(instance)
+        # A small grace factor so the interrupt fires just past the budget: a solver
+        # finishing right on the limit should be judged by the measured duration below,
+        # not killed a microsecond early by the timer.
+        with time_limit(time_limit_seconds * 1.05):
+            solution = solver(instance)
         duration = time.perf_counter() - started
+    except SolverTimeout:
+        duration = time.perf_counter() - started
+        return InstanceResult(
+            nonce=nonce,
+            track=track.name,
+            feasible=False,
+            reason=f"exceeded time limit: interrupted after {duration:.2f}s "
+            f"(limit {time_limit_seconds:.2f}s)",
+            mine=None,
+            baseline=baseline_value,
+            quality=-1.0,
+            duration_seconds=duration,
+            timed_out=True,
+        )
     except Exception as exc:  # noqa: BLE001 - a hostile solver may raise anything
         duration = time.perf_counter() - started
         return InstanceResult(

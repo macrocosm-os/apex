@@ -167,6 +167,7 @@ def _check_headroom(
     seed_base: int,
     stronger: Callable[[Any], Any] | None,
     min_margin: float,
+    time_limit_seconds: float,
 ) -> Check:
     if stronger is None:
         return Check(
@@ -176,7 +177,13 @@ def _check_headroom(
             blocking=False,
             evidence={},
         )
-    result = run_round(challenge, track, stronger, seed_base, num_instances=5, time_limit_seconds=120.0)
+    # Bounded by the competition's own per-instance limit rather than a generous fixed
+    # ceiling. An unbounded reference solver is the main way an audit run hangs, and a
+    # reference solver that cannot demonstrate headroom inside the limit miners will face
+    # has not demonstrated headroom miners can reach.
+    result = run_round(
+        challenge, track, stronger, seed_base, num_instances=5, time_limit_seconds=time_limit_seconds
+    )
     passed = result.all_feasible and result.raw_score >= min_margin
     return Check(
         name="headroom",
@@ -230,7 +237,7 @@ def _degenerate_solvers(challenge: Challenge, track: Track, seed_base: int) -> d
 def _check_not_trivially_beatable(challenge: Challenge, track: Track, seed_base: int) -> Check:
     beat = []
     for label, solver in _degenerate_solvers(challenge, track, seed_base).items():
-        result = run_round(challenge, track, solver, seed_base, num_instances=3, time_limit_seconds=60.0)
+        result = run_round(challenge, track, solver, seed_base, num_instances=3, time_limit_seconds=30.0)
         if result.feasible_count and result.raw_score > 0.0:
             beat.append({"solver": label, "mean_quality": result.raw_score})
     return Check(
@@ -395,7 +402,7 @@ def audit(
         _check_not_trivially_beatable(challenge, primary, seed_base),
         _check_verifier_rejects_garbage(challenge, primary, seed_base),
         _check_time_budget(challenge, primary, seed_base, time_limit_seconds),
-        _check_headroom(challenge, primary, seed_base, stronger_solver, min_headroom),
+        _check_headroom(challenge, primary, seed_base, stronger_solver, min_headroom, time_limit_seconds),
         _check_tracks_differentiated(challenge, seed_base),
     ]
     blocking_failures = [c for c in checks if c.blocking and not c.passed]
