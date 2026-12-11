@@ -275,19 +275,26 @@ def _as_assignment(solution, n: int, k: int) -> np.ndarray:
         raise ValueError(f"solution must be 1-D of length {n}, got shape {array.shape}")
     if array.shape[0] != n:
         raise ValueError(f"solution must have one label per vertex: expected {n}, got {array.shape[0]}")
-    if not np.issubdtype(array.dtype, np.number):
-        raise ValueError(f"solution must be numeric, got dtype {array.dtype}")
-    if np.issubdtype(array.dtype, np.complexfloating):
-        raise ValueError("solution must be real-valued")
-    if not np.all(np.isfinite(array)):
-        raise ValueError("solution contains NaN or infinity")
-    if not np.all(array == np.floor(array)):
-        raise ValueError("part labels must be integers")
+    # Tested on `dtype.kind`, not with `np.issubdtype(..., np.number)`. numpy's
+    # `timedelta64` is a subclass of `signedinteger`, so the issubdtype test calls it a
+    # number, and `np.floor` below then raises TypeError on it — a hostile submission
+    # turning into what reads as a platform fault, which is the one thing `verify` must
+    # never do. Bool, signed, unsigned and float are the only kinds a part label can
+    # honestly have; datetime64, timedelta64, complex, void and strings are not labels.
+    if array.dtype.kind not in "biuf":
+        raise ValueError(f"solution must be integer or float part labels, got dtype {array.dtype}")
+    if array.dtype.kind == "f":
+        if not np.all(np.isfinite(array)):
+            raise ValueError("solution contains NaN or infinity")
+        if not np.all(array == np.floor(array)):
+            raise ValueError("part labels must be integers")
 
-    parts = array.astype(np.int64)
-    if parts.min() < 0 or parts.max() >= k:
-        raise ValueError(f"part labels must lie in [0, {k}), got [{parts.min()}, {parts.max()}]")
-    return parts
+    # Range-checked before the cast, not after: `astype(np.int64)` on a value outside
+    # int64 wraps silently, so a uint64 label of 2**64-1 would otherwise land inside
+    # [0, k) and be accepted.
+    if np.any(array < 0) or np.any(array >= k):
+        raise ValueError(f"part labels must lie in [0, {k})")
+    return array.astype(np.int64)
 
 
 def _cut_nets(instance: HypergraphInstance, parts: np.ndarray) -> int:

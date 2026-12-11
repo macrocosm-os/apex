@@ -159,14 +159,24 @@ class QuadraticKnapsack(Challenge):
         if isinstance(solution, (str, bytes, int, float, bool)):
             raise ValueError(f"solution must be a sequence, got {type(solution).__name__}")
 
-        array = np.asarray(solution)
+        # np.asarray itself raises on a ragged nested list, and quietly produces a 0-d
+        # object array from a generator, so the conversion is guarded too.
+        try:
+            array = np.asarray(solution)
+        except Exception as exc:  # noqa: BLE001 - attacker-controlled input
+            raise ValueError(f"solution could not be read as an array: {exc}") from None
+
+        # dtype.kind, not np.issubdtype(..., np.number). timedelta64 is a subclass of
+        # signedinteger and so passes the issubdtype test, then raises on np.floor
+        # below — a hostile submission surfacing as what reads like a platform fault.
+        # "biuf" is bool, signed, unsigned, float: everything this solution may be.
+        if array.dtype.kind not in "biuf":
+            raise ValueError(f"solution must be numeric, got dtype {array.dtype}")
         if array.ndim != 1:
             raise ValueError(f"solution must be 1-D, got shape {array.shape}")
         if array.size == 0:
             return np.array([], dtype=np.int64)
-        if not np.issubdtype(array.dtype, np.number):
-            raise ValueError(f"solution must be numeric, got dtype {array.dtype}")
-        if not np.all(np.isfinite(array)):
+        if array.dtype.kind == "f" and not np.all(np.isfinite(array)):
             raise ValueError("solution contains NaN or infinity")
 
         # A 0/1 vector of exactly n entries is a mask; anything else is an index list.
@@ -176,11 +186,13 @@ class QuadraticKnapsack(Challenge):
 
         if not np.all(array == np.floor(array)):
             raise ValueError("index list must contain integers")
+        # Range-check BEFORE astype. A uint64 near its maximum wraps silently into a
+        # valid-looking int64 index, so checking after the cast would admit it.
+        if array.min() < 0 or array.max() >= instance.n:
+            raise ValueError(f"index out of range [0, {instance.n})")
         indices = array.astype(np.int64)
         if indices.size != np.unique(indices).size:
             raise ValueError("index list contains duplicates")
-        if indices.min() < 0 or indices.max() >= instance.n:
-            raise ValueError(f"index out of range [0, {instance.n})")
         return np.sort(indices)
 
 

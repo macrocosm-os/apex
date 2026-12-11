@@ -380,19 +380,24 @@ def _as_sides(solution, n: int) -> np.ndarray:
         raise ValueError(f"solution must have one label per vertex: expected {n}, got {array.shape[0]}")
     if array.dtype == bool:
         return array.astype(np.int64)
-    if not np.issubdtype(array.dtype, np.number):
-        raise ValueError(f"solution must be numeric, got dtype {array.dtype}")
-    if np.issubdtype(array.dtype, np.complexfloating):
-        raise ValueError("solution must be real-valued")
-    if not np.all(np.isfinite(array)):
-        raise ValueError("solution contains NaN or infinity")
-    if not np.all(array == np.floor(array)):
-        raise ValueError("side labels must be integers")
+    # Tested on `dtype.kind`, not with `np.issubdtype(..., np.number)`. numpy's
+    # `timedelta64` is a subclass of `signedinteger`, so the issubdtype test calls it a
+    # number and the `np.floor` below then raises TypeError on it — a hostile submission
+    # turning into what reads as a platform fault, which is the one thing `verify` must
+    # never do.
+    if array.dtype.kind not in "iuf":
+        raise ValueError(f"solution must be integer or float side labels, got dtype {array.dtype}")
+    if array.dtype.kind == "f":
+        if not np.all(np.isfinite(array)):
+            raise ValueError("solution contains NaN or infinity")
+        if not np.all(array == np.floor(array)):
+            raise ValueError("side labels must be integers")
 
-    sides = array.astype(np.int64)
-    if not np.all((sides == 0) | (sides == 1)):
+    # Range-checked before the cast: `astype(np.int64)` on a value outside int64 wraps
+    # silently, so a uint64 label of 2**64-1 would otherwise come out as -1 or as 1.
+    if np.any(array < 0) or np.any(array > 1):
         raise ValueError("side labels must be 0 or 1")
-    return sides
+    return array.astype(np.int64)
 
 
 def _vertex_strength(instance: MaxCutInstance) -> np.ndarray:

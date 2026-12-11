@@ -431,13 +431,22 @@ class CapacitatedVehicleRouting(Challenge):
                 continue  # an empty route is a vehicle left in the yard: harmless
             if array.ndim != 1:
                 raise ValueError(f"route {position} must be 1-D, got shape {array.shape}")
-            if not np.issubdtype(array.dtype, np.number):
+            # Tested on `dtype.kind` rather than with `np.issubdtype(..., np.number)`:
+            # numpy's `timedelta64` is a subclass of `signedinteger`, so the issubdtype
+            # test calls it a number and `np.floor` then raises on it. The outer handler
+            # would catch that, but "unreadable solution: TypeError" is a worse thing to
+            # hand a miner than a sentence naming the dtype.
+            if array.dtype.kind not in "biuf":
                 raise ValueError(f"route {position} must be numeric, got dtype {array.dtype}")
-            if not np.all(np.isfinite(array)):
-                raise ValueError(f"route {position} contains NaN or infinity")
-            if not np.all(array == np.floor(array)):
-                raise ValueError(f"route {position} must contain integer indices")
-            stops = [int(x) for x in array.astype(np.int64) if int(x) != 0]
+            if array.dtype.kind == "f":
+                if not np.all(np.isfinite(array)):
+                    raise ValueError(f"route {position} contains NaN or infinity")
+                if not np.all(array == np.floor(array)):
+                    raise ValueError(f"route {position} must contain integer indices")
+            # Converted elementwise from the original array, not via `astype(np.int64)`:
+            # a uint64 index of 2**64-1 wraps to -1 under the cast and would be reported
+            # as a negative index rather than as the out-of-range value it is.
+            stops = [int(x) for x in array if int(x) != 0]
             for cust in stops:
                 if cust < 1 or cust > n:
                     raise ValueError(f"customer index {cust} out of range [1, {n}]")

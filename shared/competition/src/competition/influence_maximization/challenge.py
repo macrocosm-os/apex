@@ -374,7 +374,9 @@ class InfluenceMaximization(Challenge):
             return []
         if array.ndim != 1:
             raise ValueError(f"solution must be a 1-D list of node indices, got shape {array.shape}")
-        if not np.issubdtype(array.dtype, np.number) or np.issubdtype(array.dtype, np.complexfloating):
+        # dtype.kind, not issubdtype(..., np.number): timedelta64 subclasses
+        # signedinteger, passes that test, then raises on np.floor below.
+        if array.dtype.kind not in "biuf":
             raise ValueError(f"solution must be real numeric, got dtype {array.dtype}")
         if not np.all(np.isfinite(array)):
             raise ValueError("solution contains NaN or infinity")

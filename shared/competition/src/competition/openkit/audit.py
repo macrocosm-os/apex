@@ -270,14 +270,33 @@ def _check_verifier_rejects_garbage(challenge: Challenge, track: Track, seed_bas
     seed = instance_seed(seed_base, track.name, 0)
     instance = challenge.generate_instance(seed, track)
 
+    # Exotic dtypes are in this battery because of a real bug found in three
+    # competitions at once. `np.timedelta64` is a subclass of `np.signedinteger`, so a
+    # guard written as `np.issubdtype(arr.dtype, np.number)` admits it — and the next
+    # line, typically `np.floor` or `astype`, raises. The submission is hostile input
+    # but the failure surfaces as an exception escaping the verifier, which reads to the
+    # miner as a platform fault rather than a rejected submission.
+    #
+    # The robust guard is `dtype.kind in "biuf"`, and range-checking before `astype`
+    # rather than after, since a uint64 near its maximum wraps silently into range.
     malformed = {
         "none": None,
         "string": "not a solution",
         "nan_array": np.array([np.nan, np.nan]),
+        "inf_array": np.array([np.inf, -np.inf]),
         "wrong_shape": np.zeros((3, 3, 3)),
+        "zero_dim": np.array(5),
         "negative_ints": [-1, -2, -3],
         "huge_list": list(range(10_000)),
         "dict": {"not": "a solution"},
+        "timedelta64": np.array([1, 2, 3], dtype="timedelta64[s]"),
+        "datetime64": np.array(["2026-01-01", "2026-01-02"], dtype="datetime64[D]"),
+        "complex": np.array([1 + 2j, 3 + 4j]),
+        "object_array": np.array([object(), object()], dtype=object),
+        "uint64_max": np.array([np.iinfo(np.uint64).max], dtype=np.uint64),
+        "ragged": [[1, 2], [3], [4, 5, 6]],
+        "generator": (i for i in range(10)),
+        "nested_none": [None, None, None],
     }
 
     raised, accepted = [], []
