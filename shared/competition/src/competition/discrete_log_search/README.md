@@ -51,15 +51,32 @@ Every instance carries a hard **budget**, many times what a textbook walk needs.
 it and the oracle raises, which scores the instance infeasible. It exists so one
 non-converging submission cannot eat the evaluation window.
 
-### Honest limitation
+### Why the oracle is in another process
 
-Scoring work by a counted oracle assumes the solver goes through the oracle. In a single
-Python process nothing can enforce that: a determined submission can reach into the
-oracle's private attributes, recover the modulus, and compute off the books. Closing
-that properly requires the group to live outside the submission's address space, which
-the current harness does not provide. This is stated here rather than papered over.
-Submissions are published after the round's reveal delay, and a submission that wins by
-reading `oracle._p` is visible as such to everyone.
+Scoring work by a counted oracle assumes the solver goes through the oracle. Inside one
+Python process nothing can enforce that, and an earlier version of this competition
+found out the hard way: the group lived on the instance with the modulus on a private
+attribute, and a submission that read it solved the logarithm directly, was charged
+nothing, and scored a perfect 1.000 against the honest baseline's 0.500.
+
+So the group does not live in your process. `instance.oracle` is a proxy; the modulus,
+the generator, the target and the operation counter are all in a separate interpreter
+that your code never shares memory with. You can walk every reference you can reach and
+you will not find the modulus, because it is not there to find.
+
+Two consequences worth knowing before you start:
+
+* **Operations cost a round trip** — about 20 microseconds each. The track sizes account
+  for this. It does not change what is scored, because what is scored is operations, not
+  seconds, but it does mean a solver that spends operations carelessly is also slow.
+* **The count is sealed once, and sealing ends your access.** The referee seals your
+  oracle when it checks your answer. You may seal it yourself; there is no advantage in
+  it. Sealing freezes your operation count at that instant *and* stops the oracle
+  serving you, so sealing before you have the answer forfeits the instance, and a wrong
+  claim cannot be retried.
+
+This is not a sandbox and does not pretend to be one. It guarantees exactly one thing:
+the number you are scored on is computed where you cannot reach it.
 
 ## Submission format
 
@@ -115,7 +132,7 @@ Three separate leaderboards, different in kind rather than only in size.
 |---|---|---|
 | `prime-q26` | one prime-order subgroup, ~2^26 | Pure cycle search. Nothing to decompose, so every operation saved comes from the walk itself. The warm-up tier. |
 | `smooth-n48` | order = two 24-bit primes, ~2^48 | A generic walk over the whole group needs ~2^25 operations and the budget is ~2^18, so the decomposition is not optional. Effort then splits across two subgroups, and how you run each walk decides the score. |
-| `prime-q32` | one prime-order subgroup, ~2^32 | Same shape as the warm-up and sixty-four times the search space, so the constant in front of sqrt(q) is all that separates submissions. The hard tier. |
+| `prime-q30` | one prime-order subgroup, ~2^30 | Same shape as the warm-up and sixteen times the search space, so the constant in front of sqrt(q) is all that separates submissions. The hard tier. |
 
 ## Instances
 
