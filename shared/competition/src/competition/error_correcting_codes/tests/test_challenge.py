@@ -14,6 +14,7 @@ import numpy as np
 from ...openkit.rng import instance_seed
 from ..challenge import (
     ErrorCorrectingCodes,
+    _rank,
     _rows_to_masks,
     min_distance,
     stronger_solver,
@@ -190,3 +191,56 @@ def _run_all() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_run_all())
+
+
+# ---------------------------------------------------------------- known-good codes
+
+
+def test_known_good_codes_are_what_they_claim():
+    """A construction error here would ship as a silent change to the difficulty.
+
+    Each table entry is rebuilt from its definition and its minimum distance computed
+    exhaustively, so the ceiling every instance is drawn against is checked rather than
+    asserted in a comment.
+    """
+    from ..goodcodes import GOOD_CODES, good_code, known_distance
+
+    for (n, k), _ in GOOD_CODES.items():
+        rows = good_code(n, k)
+        assert len(rows) == k, f"[{n}, {k}] good code has {len(rows)} rows"
+        assert _rank(rows) == k, f"[{n}, {k}] good code is not full rank"
+        assert max(row.bit_length() for row in rows) <= n
+        assert min_distance(rows) == known_distance(n, k), (
+            f"[{n}, {k}] good code has distance {min_distance(rows)}, "
+            f"table claims {known_distance(n, k)}"
+        )
+
+
+def test_every_track_has_a_reachable_ceiling():
+    """A track whose parameters have no recorded good code has no ceiling to aim at."""
+    from ..goodcodes import good_code
+
+    for track in CHALLENGE.tracks:
+        rows = good_code(int(track.params["n"]), int(track.params["k"]))
+        assert len(rows) == int(track.params["k"])
+
+
+def test_the_fixed_subcode_lies_inside_the_good_code():
+    """The property that makes the ceiling reachable, asserted rather than assumed."""
+    from ..goodcodes import good_code, known_distance
+
+    for track in CHALLENGE.tracks:
+        n, k = int(track.params["n"]), int(track.params["k"])
+        instance = CHALLENGE.generate_instance(instance_seed(5150, track.name, 0), track)
+        parent = good_code(n, k)
+        span = set()
+        for combination in range(1 << k):
+            word = 0
+            for index in range(k):
+                if (combination >> index) & 1:
+                    word ^= parent[index]
+            span.add(word)
+        for row in _rows_to_masks(instance.fixed_rows):
+            assert row in span, "a fixed row is not a codeword of the good code"
+        # ...so the good code is itself a legal completion at the ceiling distance.
+        assert min_distance(parent) == known_distance(n, k)

@@ -136,6 +136,34 @@ run the same loop for longer.
 
 `baseline.py` is a submittable copy of it.
 
+## What you are aiming at
+
+Every instance's fixed rows are codewords of a code that is **known to be good** for the
+track's parameters, so that code is itself a legal completion of the instance and its
+minimum distance is reachable on every instance by construction:
+
+| track | parameters | ceiling | the code that reaches it |
+|---|---|---|---|
+| `n24-k10` | [24, 10] | 8 | a dimension-10 subcode of the extended Golay |
+| `n24-k12` | [24, 12] | 8 | the extended binary Golay code |
+| `n32-k11` | [32, 11] | 12 | the extended BCH code of length 32 |
+
+Each is the best known minimum distance for its parameters in Grassl's tables.
+
+Where generic search gets to, measured over five instances a track:
+
+| track | shipped baseline | baseline x3 | baseline x9 | ceiling |
+|---|---|---|---|---|
+| `n24-k10` | 6.00 | 7.00 | 7.00 | 8 |
+| `n24-k12` | 5.20 | 5.60 | 6.00 | 8 |
+| `n32-k11` | 9.00 | 9.00 | 9.60 | 12 |
+
+Two things to take from that table before you start. The first distance or so is cheap —
+more restarts of the shipped hill climber will buy it, and other people will buy it too.
+After that it stops: nine times the budget still leaves 75-80% of the ceiling, and a
+row-level greedy builder tried as a second generic method did no better. **The rest of
+the gap is a method gap, not a budget gap**, and it is the part worth your time.
+
 ## Provenance
 
 The problem is **classical coding theory**: the minimum distance of a binary linear code
