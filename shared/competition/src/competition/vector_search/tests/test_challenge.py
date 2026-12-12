@@ -14,7 +14,14 @@ import numpy as np
 
 from ...openkit import Track
 from ...openkit.rng import instance_seed
-from ..challenge import VectorSearch, hamming, projections, signatures, stronger_solver
+from ..challenge import (
+    VectorSearch,
+    hamming,
+    projections,
+    scan_cells,
+    signatures,
+    stronger_solver,
+)
 
 CHALLENGE = VectorSearch()
 
@@ -74,13 +81,27 @@ def test_queries_have_genuinely_near_neighbours():
         assert nearest < 64  # far below the ~128 of two unrelated random codes
 
 
-def test_baseline_is_feasible_and_better_than_arbitrary_ids():
+def test_baseline_is_feasible_and_better_than_a_random_plan():
+    """A random plan is the control, not a constant one.
+
+    On the full tracks a constant plan is far worse than the baseline (measured: 102.3
+    against 72.4 on `n1m-k10`). On this deliberately tiny synthetic track it is not,
+    because a handful of cells is a large share of only 200 — which says something about
+    the toy instance and nothing about the competition. A random plan of the same width
+    is the comparison that means the same thing at both sizes.
+    """
     instance = _instance()
     base = CHALLENGE.baseline(instance)
-    assert base.shape == (instance.num_queries, instance.k)
+    assert base.shape == (instance.num_queries, instance.nprobe)
     assert CHALLENGE.verify(instance, base).feasible
-    arbitrary = np.tile(np.arange(instance.k), (instance.num_queries, 1))
-    assert CHALLENGE.score(instance, base) < CHALLENGE.score(instance, arbitrary)
+    rng = np.random.default_rng(0)
+    random_plan = np.stack(
+        [
+            rng.choice(instance.num_cells, size=instance.nprobe, replace=False)
+            for _ in range(instance.num_queries)
+        ]
+    )
+    assert CHALLENGE.score(instance, base) < CHALLENGE.score(instance, random_plan)
 
 
 def test_stronger_solver_beats_the_baseline_at_the_same_probe_count():
@@ -90,21 +111,48 @@ def test_stronger_solver_beats_the_baseline_at_the_same_probe_count():
     assert CHALLENGE.score(instance, strong) < CHALLENGE.score(instance, CHALLENGE.baseline(instance))
 
 
-def test_score_is_the_mean_distance_of_the_returned_ids():
+def test_score_is_the_mean_distance_the_plan_finds():
     instance = _instance()
     base = CHALLENGE.baseline(instance)
     direct = sum(
-        float(hamming(instance.codes[base[i]], instance.queries[i]).sum())
+        float(
+            hamming(
+                instance.codes[scan_cells(instance, [int(c) for c in base[i]], instance.queries[i])],
+                instance.queries[i],
+            ).sum()
+        )
         for i in range(instance.num_queries)
     ) / (instance.num_queries * instance.k)
     assert abs(CHALLENGE.score(instance, base) - direct) < 1e-9
 
 
-def test_repeating_one_good_neighbour_is_rejected():
-    """Otherwise the cheapest way to a low mean distance is to answer once, k times."""
+def test_every_plan_examines_the_same_number_of_candidates():
+    """The property the whole format exists to guarantee."""
+    instance = _instance()
+    for plan in (CHALLENGE.baseline(instance), stronger_solver(instance)):
+        assert plan.shape == (instance.num_queries, instance.nprobe)
+        for row in plan:
+            assert len(set(int(c) for c in row)) == instance.nprobe
+
+
+def test_a_wider_scan_cannot_be_expressed():
+    """The exploit that blocked this competition: probing more cells than everyone else.
+
+    Under the plan format it is not merely disallowed, it is unsayable — a wider plan is
+    the wrong shape, and the submission never performs the scan in the first place.
+    """
+    instance = _instance()
+    wide = np.tile(np.arange(instance.nprobe * 3), (instance.num_queries, 1))
+    verdict = CHALLENGE.verify(instance, wide)
+    assert not verdict.feasible
+    assert "shape" in verdict.reason
+
+
+def test_repeating_one_cell_is_rejected():
+    """A plan naming one cell repeatedly would scan less than everyone else's."""
     instance = _instance()
     base = CHALLENGE.baseline(instance)
-    cheating = np.repeat(base[:, :1], instance.k, axis=1)
+    cheating = np.repeat(base[:, :1], instance.nprobe, axis=1)
     verdict = CHALLENGE.verify(instance, cheating)
     assert not verdict.feasible
     assert "distinct" in verdict.reason
@@ -112,7 +160,7 @@ def test_repeating_one_good_neighbour_is_rejected():
 
 def test_verifier_rejects_malformed_input_without_raising():
     instance = _instance()
-    shape = (instance.num_queries, instance.k)
+    shape = (instance.num_queries, instance.nprobe)
     hostile = [
         None,
         "not a solution",
@@ -123,18 +171,18 @@ def test_verifier_rejects_malformed_input_without_raising():
         [[1, 2], [3], [4, 5, 6]],
         np.zeros((3, 3, 3)),
         np.array(5),
-        np.zeros((instance.num_queries, instance.k + 1), dtype=np.int64),
-        np.zeros((instance.num_queries - 1, instance.k), dtype=np.int64),
+        np.zeros((instance.num_queries, instance.nprobe + 1), dtype=np.int64),
+        np.zeros((instance.num_queries - 1, instance.nprobe), dtype=np.int64),
         np.full(shape, np.nan),
         np.full(shape, np.inf),
         np.full(shape, 0.5),
         np.full(shape, -1, dtype=np.int64),
-        np.full(shape, instance.n, dtype=np.int64),
+        np.full(shape, instance.num_cells, dtype=np.int64),
         np.ones(shape, dtype="timedelta64[s]"),
         np.ones(shape, dtype="datetime64[D]"),
         np.ones(shape, dtype=np.complex128),
         np.full(shape, np.iinfo(np.uint64).max, dtype=np.uint64),
-        np.array([[object()] * instance.k], dtype=object),
+        np.array([[object()] * instance.nprobe], dtype=object),
     ]
     for payload in hostile:
         verdict = CHALLENGE.verify(instance, payload)

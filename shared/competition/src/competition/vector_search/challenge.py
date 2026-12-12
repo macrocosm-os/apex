@@ -15,9 +15,26 @@ actually binds: on every track, exhaustive search over all queries would take **
 minutes**, against a 20-second budget.
 
 Each instance also ships a **coarse index**: the base codes are sorted by an LSH
-signature and cut into equal-sized contiguous cells. A solver picks which cells to scan.
-The baseline is the textbook step-wise multi-probe rule; doing better means choosing
-cells better, not scanning more of them.
+signature and cut into equal-sized contiguous cells.
+
+**A submission returns a probe plan, not a list of neighbours.** For each query it names
+exactly `nprobe` distinct cells; the referee scans those cells itself and keeps the `k`
+nearest codes it finds there. This is the whole mechanism of the competition and it is
+not a convenience — it is what makes the question well-posed.
+
+The earlier design asked for the neighbours directly, and it was unsalvageable. The
+submission held the codes, so nothing stopped it from scanning more of them than the
+baseline did, and nothing could: a scan budget cannot be enforced against code that owns
+the data it is scanning. Measured, a submission probing three times as many cells beat
+the reference solver by 10-13%, which is not a better algorithm, it is a bigger bill.
+Every cell is the same size, so under the plan format each submission examines exactly
+the same number of candidates as every other and as the baseline. **The only thing left
+to win on is which cells you choose**, which is the research question this competition
+was always meant to ask.
+
+A submission may spend its own time however it likes while deciding — the per-instance
+limit is the only cap, and exhaustive search does not fit inside it. What it cannot do
+is convert that spending into a wider scan, because it does not perform the scan.
 
 **Scoring is the mean Hamming distance of the neighbours you return, and lower is
 better.** It is deliberately *not* recall against a stored ground truth. A stored ground
@@ -132,21 +149,47 @@ def scan_cells(instance: VectorSearchInstance, cells: list[int], query: np.ndarr
     return candidates[nearest]
 
 
+def _pad_to_nprobe(instance: VectorSearchInstance, cells: list[int]) -> list[int]:
+    """Make a cell list exactly `nprobe` distinct ids.
+
+    Flipping different signature bits can land in the same cell, so a probing rule can
+    name fewer distinct cells than it has probes. Padding with neighbours of the cells
+    already chosen keeps every plan the same size, which is what makes two submissions
+    comparable: a plan with fewer cells would examine fewer candidates, and the whole
+    point of the format is that it cannot.
+    """
+    chosen = list(dict.fromkeys(int(c) for c in cells))[: instance.nprobe]
+    seen = set(chosen)
+    offset = 1
+    while len(chosen) < instance.nprobe:
+        base = chosen[(len(chosen) - 1) % max(1, len(chosen))] if chosen else 0
+        for candidate in (base + offset, base - offset):
+            if 0 <= candidate < instance.num_cells and candidate not in seen:
+                chosen.append(candidate)
+                seen.add(candidate)
+                if len(chosen) == instance.nprobe:
+                    break
+        offset += 1
+        if offset > instance.num_cells:  # pragma: no cover - needs nprobe > num_cells
+            break
+    return chosen
+
+
 def _probe(instance: VectorSearchInstance, query_order_key: np.ndarray, signature: int) -> list[int]:
     """Cells to scan: the query's own cell, then one bit flipped, in the given order."""
     order = np.argsort(query_order_key, kind="stable")[: instance.nprobe - 1]
     wanted = [signature] + [signature ^ (1 << int(bit)) for bit in order]
-    return cells_for_signatures(instance, np.array(wanted, dtype=np.int64))
+    return _pad_to_nprobe(instance, cells_for_signatures(instance, np.array(wanted, dtype=np.int64)))
 
 
-def _search(instance: VectorSearchInstance, order_keys: np.ndarray) -> np.ndarray:
+def plan_from_order_keys(instance: VectorSearchInstance, order_keys: np.ndarray) -> np.ndarray:
+    """Turn a per-query bit-flip ordering into a probe plan. Shape (num_queries, nprobe)."""
     projected = projections(instance, instance.queries)
     signature_values = signatures(instance, projected)
-    result = np.empty((instance.num_queries, instance.k), dtype=np.int64)
+    plan = np.empty((instance.num_queries, instance.nprobe), dtype=np.int64)
     for index in range(instance.num_queries):
-        cells = _probe(instance, order_keys[index], int(signature_values[index]))
-        result[index] = scan_cells(instance, cells, instance.queries[index])
-    return result
+        plan[index] = _probe(instance, order_keys[index], int(signature_values[index]))
+    return plan
 
 
 class VectorSearch(Challenge):
@@ -331,19 +374,24 @@ class VectorSearch(Challenge):
 
     def verify(self, instance: VectorSearchInstance, solution) -> Verdict:
         try:
-            self._as_neighbours(instance, solution)
+            self._as_plan(instance, solution)
         except ValueError as exc:
             return Verdict.reject(str(exc))
         return Verdict.ok()
 
     def score(self, instance: VectorSearchInstance, solution) -> float:
-        """Mean Hamming distance of the returned neighbours. Lower is better."""
-        neighbours = self._as_neighbours(instance, solution)
+        """Mean Hamming distance of the neighbours the plan finds. Lower is better.
+
+        **The referee does the scanning**, which is the mechanism, not an implementation
+        detail. Every plan names exactly `nprobe` distinct cells and every cell holds
+        `cell_size` codes, so every submission is charged the same candidate budget and
+        the only difference between two scores is which cells were named.
+        """
+        plan = self._as_plan(instance, solution)
         total = 0.0
         for index in range(instance.num_queries):
-            total += float(
-                hamming(instance.codes[neighbours[index]], instance.queries[index]).sum()
-            )
+            chosen = scan_cells(instance, [int(c) for c in plan[index]], instance.queries[index])
+            total += float(hamming(instance.codes[chosen], instance.queries[index]).sum())
         return total / (instance.num_queries * instance.k)
 
     def baseline(self, instance: VectorSearchInstance) -> np.ndarray:
@@ -356,7 +404,7 @@ class VectorSearch(Challenge):
         order_keys = np.tile(
             np.arange(instance.num_hash_bits, dtype=np.int64), (instance.num_queries, 1)
         )
-        return _search(instance, order_keys)
+        return plan_from_order_keys(instance, order_keys)
 
     def describe_instance(self, instance: VectorSearchInstance) -> dict:
         return {
@@ -368,13 +416,13 @@ class VectorSearch(Challenge):
         }
 
     @staticmethod
-    def _as_neighbours(instance: VectorSearchInstance, solution) -> np.ndarray:
-        """Normalise a submission into an `(num_queries, k)` array of distinct ids."""
+    def _as_plan(instance: VectorSearchInstance, solution) -> np.ndarray:
+        """Normalise a submission into a `(num_queries, nprobe)` array of distinct cells."""
         if solution is None:
             raise ValueError("solution is None")
         if isinstance(solution, (str, bytes, int, float, bool)):
             raise ValueError(
-                f"solution must be a ({instance.num_queries}, {instance.k}) array of ids"
+                f"solution must be a ({instance.num_queries}, {instance.nprobe}) array of cell ids"
             )
 
         try:
@@ -386,25 +434,26 @@ class VectorSearch(Challenge):
         # signedinteger and would pass that test, then raise on the integrality check.
         if array.dtype.kind not in "biuf":
             raise ValueError(f"solution must be numeric, got dtype {array.dtype}")
-        if array.ndim != 2 or array.shape != (instance.num_queries, instance.k):
+        if array.ndim != 2 or array.shape != (instance.num_queries, instance.nprobe):
             raise ValueError(
-                f"solution must have shape ({instance.num_queries}, {instance.k}), "
+                f"solution must have shape ({instance.num_queries}, {instance.nprobe}), "
                 f"got shape {array.shape}"
             )
         if array.dtype.kind == "f" and not np.all(np.isfinite(array)):
             raise ValueError("solution contains NaN or infinity")
         if not np.all(array == np.floor(array)):
-            raise ValueError("neighbour ids must be integers")
+            raise ValueError("cell ids must be integers")
         # Range-checked before the cast: a uint64 near its maximum wraps into range.
-        if array.min() < 0 or array.max() >= instance.n:
-            raise ValueError(f"neighbour ids must lie in [0, {instance.n})")
+        if array.min() < 0 or array.max() >= instance.num_cells:
+            raise ValueError(f"cell ids must lie in [0, {instance.num_cells})")
         ids = array.astype(np.int64)
-        # Duplicates must be rejected. Without this, a submission could find one good
-        # neighbour and repeat it k times, which would lower the mean distance without
-        # answering the question that was asked.
+        # Distinctness is the budget. A plan that names the same cell twice would be
+        # scanning fewer candidates than everyone else — harmless to its own score, but
+        # it breaks the equal-cost comparison the format exists to guarantee, so it is
+        # rejected rather than quietly allowed.
         ordered = np.sort(ids, axis=1)
         if np.any(ordered[:, 1:] == ordered[:, :-1]):
-            raise ValueError("each row must contain k distinct neighbour ids")
+            raise ValueError(f"each row must name {instance.nprobe} distinct cells")
         return ids
 
 
@@ -417,9 +466,9 @@ def stronger_solver(instance: VectorSearchInstance) -> np.ndarray:
     reaches the cell most likely to hold one. This is the central idea of Lv et al.'s
     multi-probe LSH.
 
-    It probes exactly `instance.nprobe` cells, the same number the baseline probes, and
-    the cells are equal-sized, so the two scan the same number of candidates. Any margin
-    is from choosing better, not looking harder.
+    Under the plan format this is the *only* kind of thing a submission can do, which is
+    the point. Both solvers name `nprobe` cells and the referee scans them identically,
+    so the margin between them is attributable to the choice and to nothing else.
     """
     projected = projections(instance, instance.queries)
-    return _search(instance, np.abs(projected))
+    return plan_from_order_keys(instance, np.abs(projected))

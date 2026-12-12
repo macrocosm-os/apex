@@ -31,14 +31,37 @@ few percent is the entire competition.
 
 ## Submission format
 
-`solve(instance)` returns an **`(num_queries, k)` integer array of base-code ids**. Row
-`i` holds the ids proposed for query `i`. The `k` ids in a row must be **distinct**.
+`solve(instance)` returns a **probe plan**: an `(num_queries, nprobe)` integer array of
+cell ids. Row `i` names the cells to scan for query `i`.
+
+**You do not return neighbours and you do not do the scanning.** The referee scans the
+cells you name and keeps the `k` nearest codes it finds there. Your score is the mean
+Hamming distance of those neighbours; lower is better.
 
 | | |
 |---|---|
 | dtype | any integer, or integral floats |
-| ids | in `[0, n)` |
+| cell ids | in `[0, num_cells)` |
+| ids per row | exactly `nprobe` |
 | duplicates within a row | rejected |
+
+### Why a plan and not a list of neighbours
+
+Every cell holds the same number of codes, so every submission examines exactly the same
+number of candidates as every other one and as the baseline. **The only thing you can win
+on is which cells you choose.**
+
+That is deliberate, and it replaces a format that could not be made fair. When
+submissions returned neighbours directly they also held the codes, so nothing stopped one
+from scanning more of the data than the baseline — and nothing could, because a scan
+budget is unenforceable against code that owns the data it is scanning. Measured, a
+submission probing three times as many cells beat the reference solver by 10-13%. That is
+not a better algorithm, it is a bigger bill, and a competition that pays for it is an
+auction for compute rather than a question about search.
+
+You may spend your own time however you like while deciding which cells to name, bounded
+only by the per-instance limit (exhaustive search does not fit inside it). What you
+cannot do is convert that spending into a wider scan.
 
 What you get on the instance:
 

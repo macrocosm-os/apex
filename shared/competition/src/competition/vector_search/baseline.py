@@ -7,8 +7,8 @@ What you get:
 
     instance.codes                (n, 4) uint64  — the base set, 256-bit codes
     instance.queries              (nq, 4) uint64 — the queries
-    instance.k                    neighbours to return per query
-    instance.nprobe               the baseline's probe budget (you are not bound by it)
+    instance.k                    neighbours the referee keeps per query
+    instance.nprobe               cells you must name per query — exactly, not at most
     instance.cell_size            codes per index cell
     instance.cell_first_signature (m,) int64 — the first LSH signature of each cell
     instance.hash_plus            (b, 4) uint64 — LSH plus-masks
@@ -19,15 +19,24 @@ What you get:
 cell `c` is exactly `codes[c * cell_size : (c + 1) * cell_size]` and the id of a code
 is its row index.
 
-What you return: an **(num_queries, k) integer array of base-code ids**, row `i` holding
-the ids you propose for query `i`. The `k` ids in a row must be **distinct** — repeating
-one good neighbour is rejected, not scored.
+What you return: a **probe plan** — an `(num_queries, nprobe)` integer array of cell
+ids, row `i` naming the cells to scan for query `i`. The ids in a row must be
+**distinct**, and there must be exactly `nprobe` of them.
 
-**Your score is the mean Hamming distance from each query to the neighbours you returned
-for it. Lower is better.** The minimum is reached exactly by the true `k` nearest
-neighbours of every query, so this is the usual ANN objective; it is scored directly
-rather than as recall against a stored ground truth, because a stored ground truth would
-be readable from the instance and a submission could simply return it.
+**You do not return neighbours, and you do not do the scanning.** The referee scans the
+cells you name and keeps the `k` nearest codes it finds there. Your score is the mean
+Hamming distance of those neighbours; lower is better.
+
+That split is the competition. Every cell is the same size, so every submission examines
+exactly the same number of candidates as every other one and as the baseline — the only
+difference between two scores is *which cells were named*. The earlier format asked for
+neighbours directly, and it could not be made fair: the codes are on the instance, so a
+submission could scan more of them than anyone else, and measurably did — three times
+the cells beat the reference solver by 10-13%, which is a bigger bill rather than a
+better algorithm.
+
+You may spend your own time however you like while deciding, bounded only by the
+per-instance limit. You cannot turn that spending into a wider scan.
 
 ### The time limit binds
 
@@ -95,8 +104,7 @@ def solve(instance) -> np.ndarray:
     weights = (1 << np.arange(instance.num_hash_bits)).astype(np.int64)
     signature = ((projected > 0).astype(np.int64) * weights).sum(axis=1)
 
-    size = instance.cell_size
-    result = np.empty((instance.num_queries, instance.k), dtype=np.int64)
+    plan = np.empty((instance.num_queries, instance.nprobe), dtype=np.int64)
     flips = np.arange(instance.nprobe - 1, dtype=np.int64)
 
     for index in range(instance.num_queries):
@@ -105,10 +113,24 @@ def solve(instance) -> np.ndarray:
         ]
         located = np.searchsorted(instance.cell_first_signature, wanted, side="right") - 1
         cells = sorted({max(0, int(cell)) for cell in located})
-        candidates = np.concatenate(
-            [np.arange(cell * size, min((cell + 1) * size, instance.n)) for cell in cells]
-        )
-        distances = hamming(instance.codes[candidates], instance.queries[index])
-        nearest = np.argpartition(distances, instance.k - 1)[: instance.k]
-        result[index] = candidates[nearest]
-    return result
+        # Different bit flips can land in the same cell, so top up to exactly `nprobe`
+        # distinct ids: a short plan is rejected, and a plan that names a cell twice
+        # would be scanning less than everyone else. Topping up with cells adjacent to
+        # one already chosen, rather than from zero, keeps the extra probes somewhere
+        # plausible — neighbouring cells hold codes with adjacent LSH signatures.
+        cells = cells[: instance.nprobe]
+        seen = set(cells)
+        offset = 1
+        while len(cells) < instance.nprobe:
+            anchor = cells[(len(cells) - 1) % max(1, len(cells))] if cells else 0
+            for candidate in (anchor + offset, anchor - offset):
+                if 0 <= candidate < instance.num_cells and candidate not in seen:
+                    cells.append(candidate)
+                    seen.add(candidate)
+                    if len(cells) == instance.nprobe:
+                        break
+            offset += 1
+            if offset > instance.num_cells:
+                break
+        plan[index] = cells[: instance.nprobe]
+    return plan
