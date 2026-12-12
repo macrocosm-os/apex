@@ -56,3 +56,19 @@ merge it.**
    the neutral one: dense quadratic knapsack collapsed to "pick the most items",
    under-constrained 3-SAT was trivially satisfiable, and Erdős–Rényi max-cut came in
    under 5%. Structured generators were needed in each case.
+
+7. **`lora_adapter/validation.py` refuses every bfloat16 adapter.** `validate_adapter()`
+   reads through `safe_open(path, framework="numpy")`, which raises
+   `TypeError: data type 'bfloat16' not understood` on any BF16 tensor — so a BF16
+   adapter is rejected as `unreadable_file` even though `BF16` is in the default
+   `allowed_dtypes`, and even though the module's own bfloat16 finiteness path (the
+   uint16 view in `_all_finite`) is therefore unreachable. The 14 tests in this branch
+   only ever write `np.float16`, which is why it stood. BF16 is what most LoRA trainers
+   emit, so this would have refused the majority of real submissions.
+
+   Reproduced directly: an otherwise identical adapter written as `F16` reaches the
+   metadata check, and as `BF16` fails at `Rejection.UNREADABLE`.
+
+   **Do not salvage `validation.py` from this branch.** A corrected version — header
+   parsed directly, every rule, rejection code and message unchanged, plus bounds
+   checking on the attacker-controlled offsets — is in the ported competition repo.
