@@ -136,27 +136,31 @@ competitions:
 - id: discrete_log_search
   title: Discrete logarithm search
   archetype: cryptanalytic-search
-  status: built
+  status: audited
   eval_cost: cpu-heavy
   tracks: 3
   source:
     name: Inspired by Yukon CurveSmash ECDLP tracks (Eigen Labs); Pollard rho
     url: https://www.yukon.org/
     fidelity: inspired-by
-  platform_deps:
-  - out-of-process-oracle
+  platform_deps: []
   exploits:
   - risk: returned logarithm does not verify but is scored anyway
     mitigation: verify recomputes the group element and rejects on mismatch
   - risk: score measured by instrumentation inside the submission's address space, so the submission bypasses
       the measurement entirely
-    mitigation: run the counted oracle out of process; nothing in-process can fix it. Applies to any 'count
-      the operations' competition
-  notes: 'BLOCKED, do not deploy. The score is ''group operations charged by a counted oracle'', but the
-    oracle lives in the submission''s own address space and exposes the modulus as instance.oracle._p.
-    A submission that reads it and solves off the books is charged nothing. Demonstrated: the bypass scores
-    1.000 against the honest baseline''s 0.500. Needs the group in a separate process before this can
-    ship. Audit passes it - this class of flaw is invisible to the battery.'
+    mitigation: 'CLOSED by openkit/remote.py: the oracle runs in a spawned child, secrets are derived
+      there rather than sent, the counter is child-side and monotonic, and sealing is one-shot so verification
+      cannot become a free guess. Reusable by any ''count the operations'' competition.'
+  notes: 'READY. The out-of-process oracle is built and the exploit is closed. openkit/remote.py runs
+    the group in a spawned child: the secret is DERIVED there (never sent, so it is never in the referee''s
+    memory either, which matters because the submission runs in that process), the operation counter is
+    child-side and monotonic, and `seal` is one-shot — it freezes the count and answers the verification
+    question together, so sealing early forfeits the instance rather than zeroing the bill. Tested as
+    attacks: reading the modulus, sealing at zero ops, and brute-forcing x through repeated verification
+    all fail. Walking every reference reachable from the instance finds neither p, g nor h. Costs ~20us
+    per operation round trip; prime-q32 went 2.3x over the authoring time budget on IPC alone and is now
+    prime-q30, which changes nothing scored because the unit is operations, not seconds. Headroom 29.5/40.8/37.4%.'
 - id: yukon_lean_family
   title: Yukon Lean/Rocq proof-certified challenges (12 repos)
   archetype: proof-certified
@@ -363,7 +367,7 @@ competitions:
 - id: error_correcting_codes
   title: Binary linear code construction
   archetype: numerical-approximation
-  status: built
+  status: audited
   eval_cost: cpu-heavy
   tracks: 3
   source:
@@ -378,12 +382,20 @@ competitions:
       the same algorithm longer rather than by thinking
     mitigation: re-measure headroom at 2-3x the baseline's budget; if it collapses, the gap was budget,
       not structure
-  notes: Needs review before deploy. Tracks retuned to n24-k10 / n24-k12 / n32-k12 and headroom now measures
-    13.3/20.0/12.5%. But the baseline's search budget is deliberately modest (3 restarts x 200 moves)
-    and at 2.5x that budget headroom collapses to 0% on two tracks - so what is being measured may be
-    'the baseline did not search long enough' rather than real room, which would make it a compute auction
-    rather than a research competition. The proposed fix is to draw the fixed subcode rows as codewords
-    of a known-good code per (n,k) so the per-instance ceiling is genuinely high; not yet done.
+  - risk: fixed subcode drawn at random, so the best completion sits below the record and the per-instance
+      ceiling is neither known nor reachable
+    mitigation: draw the fixed rows as codewords of a known-good code for the parameters, so that code
+      is itself a legal completion and the ceiling is provable. Applies to any "best object through a
+      given starting point" competition.
+  notes: 'READY, with a documented caveat. The fixed subcode is now drawn from a code KNOWN to be good
+    for the track''s parameters (goodcodes.py: extended Golay for [24,12], a dim-10 subcode for [24,10],
+    extended BCH for [32,11]; all distances recomputed exhaustively in the tests, all matching Grassl),
+    so a completion at the record''s distance provably exists on every instance. Hard track moved [32,12]
+    -> [32,11] because extended BCH gives a verifiable [32,11,12]. Audit headroom 8.9-16.7%. CAVEAT, measured:
+    most of that is still budget — 9x the baseline reaches 7.00/6.00/9.60. The value is where it stops,
+    at 75/75/80% of a ceiling of 8/8/12 that is reachable by construction; a row-level greedy builder
+    was tried as a second generic method and did no better, so the remaining third is a method gap. Both
+    tables are in the README so miners know which part of the board is cheap.'
 - id: quantum_circuit_compilation
   title: Quantum circuit compilation
   archetype: numerical-approximation
@@ -402,18 +414,31 @@ competitions:
 - id: lattice_reduction
   title: Lattice reduction / short vector search
   archetype: cryptanalytic-search
-  status: idea
+  status: rejected
   eval_cost: cpu-heavy
   tracks: 3
-  source:
-    name: Lenstra, Lenstra & Lovasz 1982
+  source: &id001
+    name: Lenstra, Lenstra & Lovasz 1982; Goldstein-Mayer q-ary lattices
     url: https://en.wikipedia.org/wiki/Lenstra%E2%80%93Lenstra%E2%80%93Lov%C3%A1sz_lattice_basis_reduction
     fidelity: standard-formulation
   platform_deps: []
-  exploits:
-  - risk: zero vector trivially has minimal norm
-    mitigation: verify rejects the zero vector and any vector outside the lattice
-  notes: Not started.
+  exploits: &id002
+  - risk: zero vector or a vector outside the lattice trivially has minimal norm
+    mitigation: verify rejects zero and checks the closed-form congruence in exact Python ints
+  - risk: headroom is budget - giving the baseline 3 randomised LLL restarts drops residual margin to
+      0.4/4.7/8.8%, and 9 restarts to 0.0/2.2/-1.9%
+    mitigation: 'SUPERSEDED. Re-measured with fpylll: headroom is NOT budget (20-32%, surviving 9 LLL
+      restarts). The competition fails for a different reason — BKZ-20 is a plateau with nothing affordable
+      above it, so the board converges in a day and stalls. Record chase, not compute auction.'
+  notes: 'This id and lattice_reduction_v2 are the same package; the v1/v2 split was stale bookkeeping
+    and both now carry the same verdict. See lattice_reduction_v2 for the full analysis.
+
+
+    WARNING FOR ANYONE READING audit_all.py OUTPUT: this competition reports [READY] and must NOT be deployed
+    on the instance-distribution schedule. That is not a bug in the audit, it is the point — ''a ladder
+    with two rungs'' is one of the failure modes BUILDING.md lists as invisible to the battery. The package
+    passes every blocking check and has 20-32% headroom that survives the budget probe, and it is still
+    a record chase, because there is nothing affordable above BKZ-20.'
 - id: bin_packing
   title: 1-D bin packing with conflicts
   archetype: combinatorial-optimization
@@ -492,7 +517,7 @@ competitions:
 - id: circle_packing
   title: Circle packing in a circle
   archetype: record-chase
-  status: built
+  status: audited
   eval_cost: cpu-heavy
   tracks: 3
   source:
@@ -503,10 +528,14 @@ competitions:
   exploits:
   - risk: overlapping circles score a smaller enclosing radius
     mitigation: exact centre-distance test at epsilon 1e-9
-  notes: REVIEW BEFORE DEPLOY. 5.75-5.87% headroom, above the bar but the narrowest in the set, and the
-    reference solver already lands within 0.001-0.008 of published records that have stood for years.
-    Miners get ~6% and then saturate permanently. The agent scanned n=10..33 and found no wider gap; the
-    hexagonal baseline is simply strong, and was not weakened to manufacture room.
+  notes: 'SHIP, but only under the record-chase emission policy. 5.75-5.87% headroom, the narrowest in
+    the set, and the reference already sits within 0.001-0.008 of records standing for years. Decided
+    knowingly rather than left open: the competition is not broken and the narrowness is the point — a
+    miner who beats that reference has produced a new world record, which is worth paying for. What it
+    cannot do is sustain emissions afterwards, because it converges once and then stalls. That is a mechanism
+    question, not a quality one, and it is the same question squares_in_squares, fast_matrix_multiplication,
+    keller_graph and now lattice_reduction_v2 raise. Do not deploy any of them on the instance-distribution
+    emission schedule.'
 - id: keller_graph
   title: Keller graph maximum clique
   archetype: record-chase
@@ -574,29 +603,27 @@ competitions:
 - id: lattice_reduction_v2
   title: Lattice reduction / short vector search
   archetype: cryptanalytic-search
-  status: built
+  status: rejected
   eval_cost: cpu-heavy
   tracks: 3
-  source:
-    name: Lenstra, Lenstra & Lovasz 1982; Goldstein-Mayer q-ary lattices
-    url: https://en.wikipedia.org/wiki/Lenstra%E2%80%93Lenstra%E2%80%93Lov%C3%A1sz_lattice_basis_reduction
-    fidelity: standard-formulation
-  platform_deps:
-  - big-integer-lattice-backend
-  exploits:
-  - risk: zero vector or a vector outside the lattice trivially has minimal norm
-    mitigation: verify rejects zero and checks the closed-form congruence in exact Python ints
-  - risk: headroom is budget - giving the baseline 3 randomised LLL restarts drops residual margin to
-      0.4/4.7/8.8%, and 9 restarts to 0.0/2.2/-1.9%
-    mitigation: none available in numpy; hard SVP needs big-integer bases and a C backend such as fpylll
-  notes: 'BLOCKED, do not deploy. A compute auction. Root cause is honest and structural: at the dimensions
-    numpy can reduce on 2 cores (n <= 60) SVP is close to solvable, so every method converges to 1.0-1.2x
-    the Gaussian heuristic and the differences are noise. n44-q2e92 is dead outright at 0.0%. Needs a
-    C lattice backend to be a real competition.'
+  source: *id001
+  platform_deps: []
+  exploits: *id002
+  notes: 'DROPPED as an instance-distribution competition; reclassified as a record chase. The earlier
+    block said ''compute auction, needs a C backend such as fpylll''. Both halves re-tested. fpylll installs
+    as a prebuilt manylinux wheel in seconds (plus cysignals), so the backend was never the obstacle —
+    and with it the compute-auction verdict is WRONG: LLL -> BKZ-20 is 20-32% at n=60-70 and SURVIVES
+    the budget probe, with 8-21% still left after nine randomised LLL restarts. The real problem is the
+    one nobody measured: the ladder has exactly two rungs. Above BKZ-20 there is nothing affordable —
+    at n=90 and n=110, BKZ-30 and BKZ-40 are flat to WORSE than BKZ-20 and cost 54s and 99s against a
+    20s limit. So with fpylll in the image, one line of BKZ tops the board on day one and it stalls permanently,
+    which is squares_in_squares'' failure mode, not a compute auction. Belongs with the record-chase emission-policy
+    decision. Follow-up if that lands: the real SVP frontier uses sieving (G6K), which fpylll does not
+    ship; a sieving reference might open room above BKZ-20, but that is a much larger piece of work.'
 - id: vector_search_v2
   title: Approximate nearest neighbour search
   archetype: numerical-approximation
-  status: built
+  status: audited
   eval_cost: cpu-heavy
   tracks: 3
   source:
@@ -616,6 +643,17 @@ competitions:
       i.e. negative headroom
     mitigation: none found; in ANN quality is monotone in how much you scan and probe-ordering is second
       order
-  notes: BLOCKED, do not deploy. Negative headroom under the budget probe, which is worse than error_correcting_codes.
-    Three instance families were tried and discarded. The objective redesign is sound and worth keeping
-    if the competition is ever revived.
+  - risk: submission scans more of the data than the baseline, so headroom measures spend rather than
+      method
+    mitigation: submission returns a probe PLAN and the referee performs the scan; equal-sized cells and
+      a fixed number of probes per query make the candidate budget identical for everyone. Applies to
+      any competition where the submission holds the data it searches.
+  notes: 'READY. Was blocked for negative headroom: a submission probing 3x the cells beat the reference
+    by 10-13%. A scan budget cannot be enforced against code that owns the data it is scanning, so the
+    FORMAT changed instead of the policing — a submission now returns an (num_queries, nprobe) probe plan
+    of cell ids and the referee does the scanning. Equal cells and a fixed plan width mean every submission
+    examines the same number of candidates, so only the choice of cells can win. The wide-scan attack
+    is no longer rejected, it is unsayable. Headroom 6.2/5.5/6.4%. Note found on the way: the audit''s
+    `constant` degenerate probe returns the integer 0, which this verifier rejects as malformed, so a
+    VALID constant solution had never been tested; checked by hand, constant scores 102.3 and random 95.3
+    against the baseline''s 72.4.'
