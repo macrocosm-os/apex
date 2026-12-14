@@ -1,0 +1,74 @@
+# RELEASE WORKFLOW — builds, keyless-signs (cosign/OIDC) and pushes the player + referee
+# images for EVERY competition in this repo.
+#
+# Each competition's spec.yaml sets signature.cosign_identity to THIS file's path, so keep
+# the path `.github/workflows/release.yml` and the repo name stable — changing either breaks
+# the platform's signature verification at sync time. One workflow identity signing several
+# image pairs is fine: the identity is the workflow, not the image.
+#
+# Build context is the REPO ROOT for every image, so each Dockerfile can COPY the shared
+# _shared/gym_v1/ as well as its own competition directory.
+#
+# AFTER the first successful run on a tag: copy each pushed digest into that competition's
+# spec.yaml (image.digest and referee.image.digest), which are placeholder zeros until then.
+# `apex-dev screen` blocks on placeholder digests by design.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write            # required for keyless cosign signing
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        name: Enumerate competitions in this repo
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib
+          entries = []
+          for comp in sorted(p.name for p in pathlib.Path("competitions").iterdir() if p.is_dir()):
+              for role in ("player", "referee"):
+                  entries.append({
+                      "comp": comp,
+                      "role": role,
+                      "dockerfile": f"competitions/{comp}/{role}/Dockerfile",
+                  })
+          print("matrix=" + json.dumps({"include": entries}))
+          PY
+
+  images:
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Build and push
+        id: build
+        run: |
+          NAME=$(echo "${{ matrix.comp }}" | tr '_' '-')
+          IMAGE=ghcr.io/macrocosm-os/apex-competition-${NAME}-${{ matrix.role }}
+          docker build -f ${{ matrix.dockerfile }} -t "$IMAGE:${{ github.ref_name }}" .
+          docker push "$IMAGE:${{ github.ref_name }}"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:${{ github.ref_name }}")
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "::notice title=${{ matrix.comp }} ${{ matrix.role }}::$DIGEST"
+      - name: Sign (keyless)
+        run: cosign sign --yes "${{ steps.build.outputs.digest }}"

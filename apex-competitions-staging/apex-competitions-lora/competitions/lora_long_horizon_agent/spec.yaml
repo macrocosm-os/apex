@@ -1,0 +1,99 @@
+schema: apex.competition.v1
+id: lora_long_horizon_agent
+version: 0.1.0
+display_name: "LoRA: Long-Horizon Agent"
+kind: solo
+process_type: gpu
+
+# RESOURCES — what this competition actually needs, not what currently validates.
+#
+# The player sandbox holds a 4B-parameter base model in bf16 (~8.0 GB of weights) plus
+# the torch/CUDA runtime, the tokenizer, and a batched decode. Honest host-memory
+# accounting for that sandbox:
+#     8.0 GiB  weights, staged through host memory on load
+#     ~4.0 GiB torch + CUDA host-side runtime and allocator arenas
+#     ~1.0 GiB python, transformers, tokenizer, batch tensors
+#     ~0.3 GiB the adapter itself at the rank ceiling
+#   = ~13.3 GiB, so 16Gi with a working margin.
+#
+# The referee sandbox needs well under 1 GiB — it carries no model — but `resources` is
+# one block for both, so the player's requirement sets it.
+#
+# This WILL FAIL `apex-dev preflight` today: the prod ceiling is 4096Mi and a 4B model
+# does not fit in 4 GiB. Raising the prod memory ceiling is a platform config change
+# that has been accepted; the number below is the honest requirement and is deliberately
+# not shrunk to make a local check pass.
+resources:
+  cpu_limit: 4
+  mem_limit: 16Gi
+  gpu_count: 1
+
+# `image` is the PLAYER image (base model + miner adapter), built by
+# .github/workflows/release.yml from player/Dockerfile and pushed to GHCR.
+#
+# TODO (placeholder digests): the digests below are zeros. After the first tagged release
+# run, copy the pushed digests from the Actions log into `image.digest` and
+# `referee.image.digest` — the platform pins by digest and rejects tags, so a spec with
+# zeros will not sync.
+image:
+  ref: ghcr.io/macrocosm-os/apex-competition-lora-long-horizon-agent-player
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# The artifact is a LoRA adapter saved as a **safetensors** file.
+#
+# `artifact_type: torchscript` is used because the enum has no safetensors member and
+# `torchscript` is the member that means "write these raw bytes to target_path without
+# inspecting them". The player image parses the bytes with `safetensors` and never calls
+# `torch.load` on them — a torch pickle is arbitrary code execution and an adapter needs
+# no code at all.
+#
+# `max_size_mb: 320` sits just above the largest legal adapter: all seven projection
+# modules on all 36 layers at the rank-64 ceiling is ~264 MB in fp16. The size cap is a
+# cheap pre-check, not the defence — the structural checks in the player image (lora_A /
+# lora_B pairing, one consistent rank, a module allowlist) are what stop a dense
+# fine-tune arriving dressed as an adapter.
+submission:
+  artifact_type: torchscript
+  max_size_mb: 320
+  target_path: /app/adapter.pt
+
+screening:
+  max_size_mb: 320
+  min_weight_bytes: 1048576
+
+input_schema:
+  $ref: ./input.schema.json
+
+defaults:
+  baseline_score: 0.0
+  baseline_raw_score: 0.0
+  round_length_in_days: 3
+  submission_reveal_days: 3
+  lower_is_better: false
+
+entrypoints:
+  # A solo eval is a 1-player duel. `evaluate` runs the PLAYER sandbox: the adapter is
+  # written to target_path and served behind the gym_v1 API that the referee drives.
+  evaluate:
+    command: ["python", "/app/launch.py", "--port", "8000"]
+    network_disabled: false   # the referee must reach the player on the per-job network
+    allow_internet: false     # the base model is baked into the image for this reason
+    timeout_s: 7200
+    http_api:
+      port: 8000
+      readiness_path: /health
+      protocol: gym_v1
+
+# The competition-owned scorer sandbox: generators, correct answers, the general
+# capability control set, the retention gate and the Pareto gate. Isolated from the
+# adapter; carries no model and no GPU dependency.
+referee:
+  protocol: gym_v1
+  image:
+    ref: ghcr.io/macrocosm-os/apex-competition-lora-long-horizon-agent-referee
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  timeout_s: 7200
+
+signature:
+  cosign_identity: https://github.com/macrocosm-os/apex-competitions-lora/.github/workflows/release.yml
+  cosign_issuer: https://token.actions.githubusercontent.com

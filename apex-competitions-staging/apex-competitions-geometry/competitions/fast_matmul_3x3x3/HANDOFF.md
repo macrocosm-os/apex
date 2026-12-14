@@ -1,0 +1,200 @@
+# Competition Onboarding Manifest: `fast_matmul_3x3x3`
+
+> ## Read this first: this is a record chase, not an optimisation competition
+>
+> **The problem instance is identical in every task, in every round, forever.** The matrix multiplication tensor is a
+> fixed mathematical object. There is no instance distribution, no difficulty rotation and nothing
+> for the round seed to vary. A round's 200 "tasks" are **restarts against the same instance**, not
+> distinct problems, and the only thing that changes between them is a nonce a submission may seed
+> its own RNG from.
+>
+> Three consequences the platform team must price in before onboarding:
+>
+> 1. **It will converge and then stall, permanently.** Scores climb toward the best solution anyone
+>    can find and then stop. Once an incumbent sits at the best known result, no one can beat it by
+>    the 1% raw-score takeover margin, possibly forever — and on some of these boards *provably*
+>    forever, because the ceiling is a theorem.
+> 2. **The rational submission is a hardcoded constant.** Search done offline is unbounded; search
+>    done inside the 2000 ms per-task deadline is not. A miner who finds a good solution once will
+>    embed it as a literal and return it on every task, scoring identically every time. The
+>    evaluation is a *verification* harness, not a search harness, and nothing in this design
+>    changes that. The 200-task count therefore buys no statistical power here; it is set at 200
+>    only because the platform guide asks for 100-400.
+> 3. **Emission policy for a stalled board is an OPEN QUESTION for the platform team.** This design
+>    does not answer it. A board whose top score cannot change is still paying out every round. The
+>    options we can see — decay emissions on a stalled board, retire the competition at its ceiling,
+>    require a strict improvement to hold the top slot, or accept it as the cost of an open-problem
+>    board — are all policy, not competition design, and the choice is not ours to make.
+>
+> **Verdict for this competition: the only genuinely open board in this family, and a very hard one.**
+>
+> The reference sits at the 1976 record, so a submission that matches it scores exactly 1.000.
+> Going beyond requires finding a rank-22 decomposition, which would be a publishable result: it
+> would score 23/22 = 1.0455, a 4.5% jump, comfortably above a 1% takeover margin.
+>
+> Realistically the board will stall at 1.000 within days — Laderman's scheme is published and
+> trivially copied — and then sit there, possibly forever. The emission question below is the one
+> that matters for this competition.
+
+## 1. Goal statement & alignment plan
+
+**The task:** find a rank decomposition of the 3x3-by-3x3 matrix multiplication tensor with as few rank-1 terms (scalar multiplications) as possible.
+
+**What a winning solution should be:** a solver that genuinely finds good solutions to this
+problem — by search, by construction, or by reproducing a published record. There is no
+generalisation story available here and we will not pretend otherwise: there is one instance, so
+"did it generalise" is not a question this board can ask. What it can ask is whether the submitted
+object is correct, which the referee checks exactly.
+
+**Checks derived from it:**
+
+1. The submitted object must verify. Exact integer reconstruction of the matrix multiplication tensor; a single wrong entry is a rejection.
+2. The score must be a property the referee *measures*, never one the submission *claims*.
+3. A submission that fails, stalls or returns garbage must score zero, not be dropped.
+
+**Secondary diagnostics, tracked and not ranked on:** the best single result across the round
+(`best_submitted_*` in the result metadata), the spread of per-task ratios, and the fraction of
+tasks that tie the reference exactly. A flat line at exactly 1.000 across all 200 tasks is the
+signature of a hardcoded constant, which is expected here rather than suspicious.
+
+## 2. Deliverables
+
+| Item | Where |
+|---|---|
+| `spec.yaml` | `competitions/fast_matmul_3x3x3/spec.yaml`, `apex.competition.v1`, kind `solo`, `process_type: cpu` |
+| Player image | `player/` — gym_v1 server, submission at `/app/submission.py` |
+| Referee image | `referee/` — instance, feasibility rule, reference solver, scoring |
+| `input_schema` | `input.schema.json`, fixture at `fixtures/input.json` (200 tasks) |
+| Baseline submission | `player/submission.py` — schoolbook, 27 multiplications; scores **0.85185** |
+| Adversarial set | `tests/run_local.py` — all score 0.0000, none crashes the referee |
+| Round generator | none; there is nothing to generate (see the banner above) |
+| Layer-2 screen | none; the Layer-1 AST screener plus the sandbox is enough (see section 5) |
+
+## 3. Ops parameters
+
+| Parameter | Proposed | Reason |
+|---|---|---|
+| `round_length_in_days` | 1 | CPU-cheap evaluation. See the banner: on a stalled board, a short round means paying out an unchanged result more often, which is exactly the policy question above |
+| `submission_reveal_days` | 1 | Platform default. Note that revealing a record decomposition/packing/clique hands it to every other miner, after which the board is permanently tied at that value |
+| `baseline_raw_score` | 0.0 | The first scoring submission becomes the de facto floor |
+| `lower_is_better` | false | Raw score is a mean ratio to the reference; higher is better. Note that the underlying objective is lower-is-better; the referee inverts it, so the spec's `lower_is_better: false` is correct |
+| `evaluate.timeout_s` | 900 | Worst case is miner-chosen: 200 tasks x 2000 ms deadline = 400 s if every call stalls, plus startup. Sits at ~45% of budget |
+| `referee.timeout_s` | 1200 | Covers the same 400 s worst case plus under 10 ms of one-time setup and 200 record writes, with margin for a throttled host |
+| `submission_fee` | platform default | Nothing competition-specific |
+
+**Measured referee cost.** One-time setup (instance build plus the reference solver) is
+under 10 ms; it is `functools.lru_cache`d so it cannot be paid twice in one process. Per-task
+referee work is about 1 ms (one einsum over the tensor). The binding term is entirely the per-call deadline, not our work.
+
+**The shipped baseline fits the deadline:** schoolbook is a few microseconds per task.
+
+## 4. Round variation & evaluation sizing
+
+**Sizing:** 200 tasks per evaluation, inside the guide's 100-400 band for CPU.
+
+**There is no round variation, and this section cannot pretend otherwise.** The standard pattern —
+hold conditions fixed, rotate the draw within them — does not apply, because there are no
+conditions to rotate and no draw to make. Every task in `fixtures/input.json` carries the same
+conditions and differs only in its `restart` index and `task_name`. The platform-injected `SEED`
+feeds exactly one thing: a per-task 63-bit nonce, via BLAKE2b, handed to the submission as a
+legitimate round-specific source of randomness for restarting a search.
+
+**Rule 4 (conditions, never seeds) is respected, and is nearly vacuous here.** The round input
+carries no seed and no generator input, and the referee derives all of its randomness from `SEED`.
+But there is no hidden instance to protect: the instance is a published mathematical object, so
+"a miner who can predict the seed can precompute" has no force — a miner can precompute anyway,
+and will. The nonce is safe to hand over *because* the instance is public. **Do not copy this
+nonce-in-the-observation pattern into a competition with a hidden instance.**
+
+**Scoring.** Each task scores `reference_rank / submitted_rank` (lower rank is better, so the ratio inverts), clamped at 5.0; the raw score is the mean over all
+200 tasks. Every task counts in the denominator — a rejected, failed or malformed task contributes
+0.0 rather than dropping out, so banking easy tasks and failing the rest strictly loses. Nothing in
+the score is measured in wall-clock time; `deadline_ms` and `timeout_s` are boundaries only.
+
+**Measured scores on the 200-task fixture (`tests/run_local.py`, seed 12345):**
+
+| Submission | raw score |
+|---|---|
+| shipped baseline (schoolbook, 27 multiplications) | **0.85185** |
+| reference (R = 23) | 1.00000 |
+| strongest submission we could write | 1.00000 — the Laderman decomposition itself; we did not find 22 and nobody has in fifty years |
+| every adversarial submission | 0.00000 |
+
+**Headroom, honestly.**
+
+- From the shipped baseline to the reference: **+0.14815**. Real, and worth one takeover.
+- From the reference to the best result known to humanity: ****+0.04546****.
+- From the shipped baseline to the best result known to humanity: ****+0.19361****.
+
+The second number is the one that matters, and it is 4.546% — above the 1% raw-score takeover
+margin. A miner who reaches the known ceiling takes the board, and then holds it permanently.
+
+## 5. Threat-model questionnaire
+
+**Attack the referee instead of the task.** Every player response goes through a single boundary
+function that validates type, dtype kind, dimensionality, shape, finiteness, integrality,
+duplication and range, and returns a *reason string* rather than raising. `dtype.kind in "biuf"` is
+used rather than `issubdtype(..., np.number)` — `timedelta64` subclasses `signedinteger`, passes
+the latter, then raises on the first `floor` or float operation. Range is checked *before* any
+`astype`, because a `uint64` near its maximum wraps silently into a valid-looking index.
+
+**Fail profitably.** Every failure path resolves to ratio 0.0 for that task: player fault,
+transport exception, malformed response, infeasible answer. The player call is wrapped in both
+`except PlayerError` and a broad `except Exception`, because an exception escaping `play_game`
+would be a referee failure charged to the designer rather than to the submission — which would make
+crashing the scorer pay better than answering badly. Verified: empty, constant, random coefficients, maximal rank, malformed type, NaN, duplicate rows, out-of-range coefficients, truncated schoolbook (a near miss) and a submission that raises all score 0.0000 and
+none crashes the referee.
+
+**Exploit the aggregation.** All 200 tasks are required and a rejected task contributes 0.0 rather
+than leaving the denominator. Per-task ratio is clamped at 5.0 so no single task can carry the
+mean. The denominator is the reference objective, computed once referee-side and bounded below by
+construction.
+
+**Reach the answer without solving it.** The submission runs in a separate sandbox and sees only
+the observation: the shape `(a, b, c)`, the schoolbook rank, the row width, the coefficient and rank caps, the restart index and the nonce. No reference solution, no reference value and no record is ever
+transmitted. The per-task record written to `/data/history/` carries conditions and the nonce's
+effects but never the seed.
+
+Note what is *not* a threat here: precomputation. A submission that hardcodes a known record is
+playing the game as designed, not exploiting it. See the banner.
+
+**Carrying state between tasks is legitimate and expected.** The player image is one process for
+the whole evaluation, so a submission can cache its graph, cache its answer, or keep a running best
+across tasks. The shipped baseline does exactly this, and the stronger solver we measured does too.
+This is not an exploit — it is the only sensible way to spend a 200-restart budget on one instance.
+
+**Tolerance and exactness.** Not applicable. Verification is exact integer arithmetic on the reconstructed tensor — `np.array_equal` against the ground-truth tensor, no epsilon anywhere.
+
+**Degenerate solutions.** empty, constant, random coefficients, maximal rank, malformed type, NaN, duplicate rows, out-of-range coefficients, truncated schoolbook (a near miss) and a submission that raises — all 0.0000, against a baseline of 0.85185.
+
+**Layer-2 screen: not needed.** `artifact_type: code` is right because the solution space is
+algorithmic, and the attack surface is bounded by the sandbox (no egress, 2 CPU, 2 GiB, 900 s) plus
+the Layer-1 AST screener with `socket` and `subprocess` added to the forbidden modules. There is
+nothing in the player sandbox worth reaching.
+
+## 6. GPU justification
+
+Not applicable — `process_type: cpu`, `gpu_count: 0`.
+
+## 7. What happens next
+
+**Blocking before onboarding: image digests are placeholders.** They fill in after the first tagged
+release builds and pushes both images via `.github/workflows/release.yml`, which also produces the
+cosign signature the platform verifies. `apex-dev screen` reports exactly these two findings and
+nothing else, and will pass once the digests are real.
+
+**Also blocking, but a decision rather than a task:** the emission policy for a stalled board, per
+the banner. This competition will reach a state where its top score cannot improve. That is a
+property of the problem, not a defect in the port, and it needs a platform-level answer before the
+board goes live.
+
+## Appendix: the record this board is chasing
+
+| | |
+|---|---|
+| Reference solver (the denominator) | Laderman's 23 products (Bull. AMS 82, 1976) |
+| Reference result | R = 23 |
+| Best known result | 23 |
+| Status of the best known result | the best known since 1976; **not proved optimal**. Whether 22 is possible over the integers is open, and the known lower bound on the rank of the 3x3 tensor is 19 |
+
+The reference solver lives in the referee image only and is never shipped to miners.

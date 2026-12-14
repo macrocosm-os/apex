@@ -1,0 +1,65 @@
+schema: apex.competition.v1
+id: influence_max_community
+version: 0.1.0
+display_name: "Influence Maximisation — Community Structure"
+kind: solo
+process_type: cpu
+
+resources:
+  cpu_limit: 2
+  mem_limit: 2Gi
+  gpu_count: 0
+
+# `image` is the PLAYER image (the miner submission server), built by .github/workflows/release.yml
+# from player/Dockerfile and pushed to GHCR.
+#
+# TODO (placeholder digests): the digests below are zeros. After the first tagged release run,
+# copy the pushed digests from the Actions log into `image.digest` and `referee.image.digest` —
+# the platform pins by digest and rejects tags, so a spec with zeros will not sync.
+image:
+  ref: ghcr.io/macrocosm-os/apex-competition-influence-max-community-player
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+submission:
+  artifact_type: code
+  max_size_mb: 1
+  target_path: /app/submission.py
+
+screening:            # Layer-1 generic screener config (code artifact_type -> ASTGuard)
+  max_size_mb: 1
+  extra_forbidden_modules: [socket, subprocess]
+input_schema:
+  $ref: ./input.schema.json
+
+defaults:
+  baseline_score: 0.0
+  baseline_raw_score: 0.0
+  round_length_in_days: 1
+  submission_reveal_days: 1
+  lower_is_better: false
+
+entrypoints:
+  # A solo eval is a 1-player duel. `evaluate` runs the PLAYER sandbox: the miner submission
+  # is mounted at target_path and served as an HTTP API that the referee drives.
+  evaluate:
+    command: ["python", "/app/launch.py", "--port", "8000"]
+    network_disabled: false   # the referee must reach the player on the per-job network
+    allow_internet: false
+    timeout_s: 2400
+    http_api:
+      port: 8000
+      readiness_path: /health
+      protocol: gym_v1
+
+# The competition-owned scorer sandbox (holds the instance generator + scoring). Runs
+# /app/referee.py, drives the player over the network, and writes /data/result.json.
+referee:
+  protocol: gym_v1
+  image:
+    ref: ghcr.io/macrocosm-os/apex-competition-influence-max-community-referee
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  timeout_s: 3000
+
+signature:
+  cosign_identity: https://github.com/macrocosm-os/apex-competitions-tig/.github/workflows/release.yml
+  cosign_issuer: https://token.actions.githubusercontent.com
