@@ -18,7 +18,7 @@ miner submission as an isolated HTTP server over `gym_v1`, and a referee image h
 all ground truth — in **separate sandboxes on a per-job network**. The platform never
 imports competition code.
 
-The work is being re-ported to that architecture in separate repos. This branch is kept
+The work has been re-ported to that architecture. The 53 resulting packages are staged on branch `apex-competitions-dec2026-staging`, and the full register is at https://claude.ai/artifact/D7JeupSmLhoboTTWQPNcjG This branch is kept
 only so the problem designs, generators, reference solvers and audit findings are not
 lost.
 
@@ -38,19 +38,33 @@ merge it.**
 
 ## Known defects in this branch, recorded so they are not rediscovered
 
+0. **Four of the defects below were fixed on this branch after it was first written**
+   (commits `59ddc6b`, `10e7657`, `1cdd259`, `9fd5948`). Each entry says so. The branch
+   is still superseded: the fixes are to the wrong architecture.
+
 1. **Headroom figures here are undersampled.** They were measured over 5 instances with
    10 per round. The guide requires 100–400 instances per evaluation for CPU work. Every
    number in this branch needs re-measuring and is being re-measured in the port.
-2. **`discrete_log_search` was exploitable by construction.** The counted oracle lived in
-   the submission's own address space and exposed the modulus as `instance.oracle._p`; a
-   bypass scored 1.000 against the honest baseline's 0.500. An out-of-process patch fixed
-   the leak but added IPC overhead that then failed the time budget. Both problems vanish
-   under the two-sandbox architecture, which is the clearest single argument for the port.
+2. **`discrete_log_search` was exploitable by construction, and has since been fixed
+   on this branch.** The counted oracle lived in the submission's own address space and
+   exposed the modulus as `instance.oracle._p`; a bypass scored 1.000 against the honest
+   baseline's 0.500. Commit `59ddc6b` moved the oracle out of process (`group.py`,
+   `openkit/remote.py`), which closed the leak at the cost of IPC overhead. The ported
+   version goes further: under the two-image architecture the oracle is referee-side
+   state and the leak is structurally impossible, which is the clearest single argument
+   for the port. Verified there at full strength: the same attack scores 5.0000
+   in-process and 0.0000 behind `gym_v1`.
+
 3. **`lattice_reduction` reports `[READY]` in `audit_all.py` and is NOT ready.** The
    ladder has two rungs: LLL → BKZ-20 is the whole improvement space, and BKZ-30/40 are
    flat-to-worse while costing 54–99 s against a 20 s limit. Do not deploy it.
-4. **`vector_search` had negative headroom** — a 3×-probes submission beat the reference
-   by 10–13%.
+4. **`vector_search` had negative headroom** — a 3x-probes submission beat the reference
+   by 10-13%. Commit `10e7657` reworked it so submissions return a probe plan and the
+   referee does the scanning. That closes the unequal-budget exploit but not the
+   underlying problem: in the ported version a 2% sampled self-scan still lands within
+   1% of exact optimum in 80 ms, worth +0.74 against +0.07 for the intended research
+   question. It is not recommended for deployment in either form.
+
 5. **Zero-or-negative headroom is not a blocking check in `audit_all.py`.** It should be.
 6. **Three tracks died because uniformly random instances are the degenerate case**, not
    the neutral one: dense quadratic knapsack collapsed to "pick the most items",
